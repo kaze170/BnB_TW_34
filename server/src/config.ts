@@ -63,6 +63,14 @@
  *                                 S→C 84 [u8 0, u16 slot, u32 sessionId, u8 0, u8 0] (+88
  *                                 members broadcast); none open → 84 [u8 2] CantFindEmptyRoom
  *                        fail   → always 84 [u8 2] CantFindEmptyRoom
+ *   ROOM_DETAIL         none | success | fail             (default none — PROTOCOL.md §13.7/§13.8)
+ *                        none   → C→S 67 (room-detail request) is only logged
+ *                        success→ validate u16 roomNo + u32 sessionId against the
+ *                                 registry → S→C 86 [u8 1, 8×seat, u32] seat body
+ *                                 (member seats present=1 with empty names — player
+ *                                  names are game-logic layer, unmapped); invalid →
+ *                                 86 [u8 0] NotValidRoomInfo
+ *                        fail   → always 86 [u8 0]
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -86,6 +94,14 @@ export type RoomLeaveMode = "none" | "id156";
  * path; `none` (default) preserves the original 77→156 leave model.
  */
 export type RoomQuickJoinMode = "none" | "success" | "fail";
+/**
+ * C→S 67 → S→C 86 room-detail dialog (PROTOCOL.md §13.7/§13.8): the request
+ * is `u16 roomNo, u32 sessionId` (senders: lobby command 2600+i `sub_4E3EEB`
+ * L202629 and the row action in `sub_4E70F2` L205302). `success` validates
+ * against the registry and answers with the8-row seat body (vt+28
+ * `sub_4F319F`); invalid slot/sid or `fail` → `86 [u8 0]` NotValidRoomInfo.
+ */
+export type RoomDetailMode = "none" | "success" | "fail";
 
 export interface ServerConfig {
   host: string;
@@ -104,6 +120,7 @@ export interface ServerConfig {
   roomName: string;
   roomLeave: RoomLeaveMode;
   roomQuickJoin: RoomQuickJoinMode;
+  roomDetail: RoomDetailMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -163,6 +180,10 @@ export function loadConfig(): ServerConfig {
   if (roomQuickJoin !== "none" && roomQuickJoin !== "success" && roomQuickJoin !== "fail") {
     throw new Error("ROOM_QUICKJOIN must be none|success|fail");
   }
+  const roomDetail = envStr("ROOM_DETAIL", "none");
+  if (roomDetail !== "none" && roomDetail !== "success" && roomDetail !== "fail") {
+    throw new Error("ROOM_DETAIL must be none|success|fail");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -184,6 +205,7 @@ export function loadConfig(): ServerConfig {
     roomName: envStr("ROOM_NAME", "Room"),
     roomLeave: roomLeave as RoomLeaveMode,
     roomQuickJoin: roomQuickJoin as RoomQuickJoinMode,
+    roomDetail: roomDetail as RoomDetailMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),

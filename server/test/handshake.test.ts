@@ -39,6 +39,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomName: "Room",
     roomLeave: "none",
     roomQuickJoin: "none",
+    roomDetail: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -72,6 +73,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomName: cfg.roomName,
     roomLeave: cfg.roomLeave,
     roomQuickJoin: cfg.roomQuickJoin,
+    roomDetail: cfg.roomDetail,
     rooms,
     notifier,
   }); // §13 + §13.9/§13.10 + §13.7 slot broadcasts (85/88/89) + §13.11 77/78
@@ -1578,6 +1580,135 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     } finally {
       a?.close();
       b?.close();
+      harness.stop();
+    }
+  });
+
+  // — round H: room-detail dialog (C→S 67 → S→C 86) ————————————————————————
+  // Request: u16 roomNo + u32 sessionId (sub_4E3EEB L202648 / sub_4E70F2
+  // L205509). Response: code≠0 → vt+28 body — 8 seat rows
+  // `u8 present; [present → u8, str, u16, u8, u8]` + trailing u32 (sub_4F319F).
+
+  test("ROOM_DETAIL=success: empty seed room → id86 with 8 empty seats", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single", roomDetail: "success" }, log);
+    let a: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      a.sendPacket(67, (w) => {
+        w.u16(0); // roomNo = seed slot
+        w.u32(1); // sessionId
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(86);
+      expect(r.reader.u8()).toBe(1); // code ≠0 → strategy reads the body
+      for (let seat = 0; seat < 8; seat++) expect(r.reader.u8()).toBe(0); // empty
+      expect(r.reader.u32()).toBe(0); // trailing u32 (unnamed → 0)
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes("ROOM_DETAIL=success pushed 86 slot=0 members=0")),
+      ).toBe(true);
+    } finally {
+      a?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_DETAIL=success: occupied seat renders present=1; bad sid → 86 [u8 0]", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomJoin: "success", roomDetail: "success" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      a.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const j = await a.nextPacket();
+      expect(j.id).toBe(83);
+      await b.nextPacket(); // drain A's join members broadcast (88)
+      // B (still browsing) requests the detail for seat occupancy.
+      b.sendPacket(67, (w) => {
+        w.u16(0);
+        w.u32(1);
+      });
+      const r = await b.nextPacket();
+      expect(r.id).toBe(86);
+      expect(r.reader.u8()).toBe(1);
+      expect(r.reader.u8()).toBe(1); // seat 0 present (A)
+      expect(r.reader.u8()).toBe(0); // seat field 1 (unnamed)
+      expect(r.reader.str()).toBe(""); // player name — game-logic layer, empty
+      expect(r.reader.u16()).toBe(0); // seat u16 (unnamed)
+      expect(r.reader.u8()).toBe(0); // seat u8 (unnamed)
+      expect(r.reader.u8()).toBe(0); // seat u8 (unnamed)
+      for (let seat = 1; seat < 8; seat++) expect(r.reader.u8()).toBe(0); // empty
+      expect(r.reader.u32()).toBe(0);
+      expect(r.reader.remaining).toBe(0);
+      // Stale sessionId → NotValidRoomInfo (code 0, no body).
+      b.sendPacket(67, (w) => {
+        w.u16(0);
+        w.u32(0xbad);
+      });
+      const bad = await b.nextPacket();
+      expect(bad.id).toBe(86);
+      expect(bad.reader.u8()).toBe(0);
+      expect(bad.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_DETAIL=success pushed 86 slot=0 members=1"))).toBe(true);
+      // the stale-sid follow-up took the invalid branch (log carries the knob value)
+      expect(lines.some((l) => l.includes("ROOM_DETAIL=success pushed 86 [u8 0]"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_DETAIL=none: C→S 67 is logged with no reply", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single" }, log);
+    let a: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      a.sendPacket(67, (w) => {
+        w.u16(0);
+        w.u32(1);
+      });
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 67 roomDetail67: roomNo=0 sessionId=0x1"))).toBe(true);
+      expect(a.hasQueuedPacket()).toBe(false); // knob off → no 86
+    } finally {
+      a?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_DETAIL=fail: always 86 [u8 0] even for a valid slot/sid", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single", roomDetail: "fail" }, log);
+    let a: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      a.sendPacket(67, (w) => {
+        w.u16(0);
+        w.u32(1);
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(86);
+      expect(r.reader.u8()).toBe(0);
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_DETAIL=fail pushed 86 [u8 0]"))).toBe(true);
+    } finally {
+      a?.close();
       harness.stop();
     }
   });

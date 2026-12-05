@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 113 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 117 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -44,6 +44,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `ROOM_NAME` | `Room` | room-name base for `ROOM_LIST` seeds: `single` uses it verbatim, `multi` appends ` 0`/` 1`/` 2` |
 | `ROOM_LEAVE` | `none` | **legacy 77 path** (PROTOCOL.md §13.8/§13.11): `none` = log only (tracker + membership stay); `id156` = vacate membership (room deleted when the last member leaves — disconnects **and C→S 78 lobby arrivals vacate too**) + S→C 156 `[empty]` → client returns to lobby (CGameStage → `sub_518501` → stage 11) and the tracker sets stage 11. Round G: the real client's own leave sends **C→S 78** instead of 77 (handled by `lobbyArrival78`), and its 77 is the quick-join request — see `ROOM_QUICKJOIN` |
 | `ROOM_QUICKJOIN` | `none` | C→S 77 quick-join branch (PROTOCOL.md §13.11 — mode 8 = AutoJoin NM / 2 = QuickJoin-MM; the only 77 builder `sub_4E86E4` is called only from autojoin senders): `none` = fall through to `ROOM_LEAVE` (legacy model); `success` = pick the lowest **empty password-less** room → member added, stage 12, S→C 84 `[u8 0, u16 slot, u32 sessionId, u8 0, u8 0]` + id88 members broadcast (joiner excluded); no open room → 84 `[u8 2]` CantFindEmptyRoom (stage unchanged); `fail` = always 84 `[u8 2]` |
+| `ROOM_DETAIL` | `none` | C→S 67 room-detail request `u16 roomNo, u32 sessionId` → S→C 86 (PROTOCOL.md §13.7/§13.8; senders = lobby cmd 2600+i `sub_4E3EEB` + row action `sub_4E70F2`): `none` = log only; `success` = validate slot+sid → `86 [u8 1, 8×seat, u32]` where each occupied seat is `u8 1, u8 0, str name, u16 0, u8 0, u8 0` (member insertion order = seat order; empty seats = `u8 0`; player names empty — game-logic layer) and the trailing u32 = 0 (unnamed); invalid slot/sid → `86 [u8 0]` NotValidRoomInfo; `fail` = always `86 [u8 0]` |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
 | `DB_PATH` | `data/bnb.sqlite` | SQLite file (accounts scaffold + login attempts) |
@@ -89,6 +90,14 @@ Configuration (environment variables, see `src/config.ts`):
   none open (or `fail`) → `84 [u8 2]`. Knob `none` keeps the legacy
   `ROOM_LEAVE=id156` behavior (binding model), so mode 8 without the knob still
   answers 156.
+- **room-detail dialog** (round H, §13.7/§13.8/§13.11): **C→S 67** `[u16 roomNo,
+  u32 sessionId]` (lobby cmd 2600+i and the row action — both builders confirmed
+  L202648/L205509) → `ROOM_DETAIL=success` validates slot+sid and answers **S→C 86**
+  `[u8 1, 8×seat, u32]` (vt+28 `sub_4F319F` body: `u8 present; [present → u8, str,
+  u16, u8, u8]` per seat, trailing u32); invalid or `fail` → `86 [u8 0]`
+  NotValidRoomInfo; `none` logs only. Seat presence mirrors registry membership;
+  the remaining seat fields and the trailing u32 are unnamed in the binary (pushed
+  as 0), and player names are game-logic layer (pushed empty).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on

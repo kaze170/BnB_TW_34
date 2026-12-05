@@ -26,6 +26,7 @@ import type {
   PostLobbyPush,
   RoomCreateMode,
   RoomJoinMode,
+  RoomDetailMode,
   RoomLeaveMode,
   RoomListMode,
   RoomQuickJoinMode,
@@ -184,6 +185,8 @@ export function registerLobbyHandlers(
     roomLeave: RoomLeaveMode;
     /** C→S 77 quick-join branch (§13.11) — mode 8/2 → S→C 84 when enabled. */
     roomQuickJoin: RoomQuickJoinMode;
+    /** C→S 67 room-detail request → S→C 86 seat body (§13.7/§13.8). */
+    roomDetail: RoomDetailMode;
     /** Server-side room state (§13.7) — one registry per harness/server. */
     rooms: RoomRegistry;
     /**
@@ -194,7 +197,8 @@ export function registerLobbyHandlers(
     notifier: RoomNotifier;
   },
 ): void {
-  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, roomQuickJoin, rooms, notifier } = opts;
+  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, roomQuickJoin, roomDetail, rooms, notifier } =
+    opts;
   const logOnly = (id: number, name: string): void => {
     dispatcher.register(id, name, (conn) => {
       conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
@@ -429,6 +433,55 @@ export function registerLobbyHandlers(
       }
     },
     [11, 12],
+  );
+  // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
+  // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
+  // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
+  // → NotValidRoomInfo box; code ≠0 → strategy vt+28 = `sub_4F319F` (L214582)
+  // reads 8 seat rows `u8 present; [present → u8, str, u16, u8, u8]` + a
+  // trailing u32 and opens CRoomDetailInfoDialog. Seat fields beyond
+  // presence/name are unnamed in the binary; player names live in the
+  // unmapped login/character flow — the reference server pushes empty seat
+  // names (server policy, documented).
+  dispatcher.register(
+    67,
+    "roomDetail67",
+    (conn, reader) => {
+      const roomNo = reader.u16();
+      const sid = reader.u32();
+      conn.log.info(`${conn.ip} C→S 67 roomDetail67: roomNo=${roomNo} sessionId=0x${sid.toString(16)}`);
+      if (roomDetail === "none") return;
+      const room = rooms.get(roomNo);
+      const valid = roomDetail === "success" && room !== undefined && room.sessionId === sid;
+      if (!valid) {
+        conn.sendPacket(86, (w) => w.u8(0)); // NotValidRoomInfo → message box only
+        conn.log.info(`${conn.ip} ROOM_DETAIL=${roomDetail} pushed 86 [u8 0] (sendSeed=${conn.sendSeed})`);
+        return;
+      }
+      // S→C 86 code≠0 → vt+28 body (sub_4F319F): 8 seats then trailing u32.
+      conn.sendPacket(86, (w) => {
+        w.u8(1); // ≠0 → strategy reads the body (the code value itself is unused)
+        const members = [...room.members]; // insertion order = seat order
+        for (let seat = 0; seat < 8; seat++) {
+          const member = members[seat];
+          if (member === undefined) {
+            w.u8(0); // empty seat — nothing follows
+            continue;
+          }
+          w.u8(1); // present
+          w.u8(0); // seat u8 #1 (unnamed in the binary)
+          w.str(""); // player name (game-logic layer — empty, server policy)
+          w.u16(0); // seat u16 (unnamed)
+          w.u8(0); // seat u8 #2 (unnamed)
+          w.u8(0); // seat u8 #3 (unnamed)
+        }
+        w.u32(0); // trailing u32 → sub_49472F (unnamed; 0)
+      });
+      conn.log.info(
+        `${conn.ip} ROOM_DETAIL=success pushed 86 slot=${room.slot} members=${room.members.size} (sendSeed=${conn.sendSeed})`,
+      );
+    },
+    [11],
   );
   dispatcher.register(297, "lobbyHello297", (conn) => {
     conn.log.info(`${conn.ip} C→S 297 lobbyHello297 (empty)`);
