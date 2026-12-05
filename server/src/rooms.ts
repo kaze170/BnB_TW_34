@@ -71,6 +71,16 @@ export class RoomRegistry {
     return [...this.rooms.values()].sort((a, b) => a.slot - b.slot);
   }
 
+  /**
+   * Quick-join target (C→S 77 mode 8/2 → S→C 84, §13.11): the lowest **empty,
+   * password-less** room — empty matches the client's CantFindEmptyRoom error
+   * semantics; password-less because quick-join carries no password (server
+   * policy, not client-evidenced). null → 84 [u8 2].
+   */
+  findQuickJoin(): Room | null {
+    return this.list().find((r) => r.members.size === 0 && r.password === "") ?? null;
+  }
+
   /** Allocate the lowest free slot; null when the vector is full (→ 82/83 [u8 2]). */
   create(name: string, password: string): Room | null {
     let slot = -1;

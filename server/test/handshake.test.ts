@@ -38,6 +38,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomList: "none",
     roomName: "Room",
     roomLeave: "none",
+    roomQuickJoin: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -70,9 +71,10 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomList: cfg.roomList,
     roomName: cfg.roomName,
     roomLeave: cfg.roomLeave,
+    roomQuickJoin: cfg.roomQuickJoin,
     rooms,
     notifier,
-  }); // §13 + §13.9/§13.10 + §13.7 slot broadcasts (85/88/89)
+  }); // §13 + §13.9/§13.10 + §13.7 slot broadcasts (85/88/89) + §13.11 77/78
   const running = startServer(cfg, store, dispatcher, log, {
     peers,
     rooms,
@@ -636,7 +638,8 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       b.sendPacket(297);
       await Bun.sleep(50);
 
-      // wrong password → CantJoinRoom, B stays stage 11
+      // wrong password → WrongPassword (code 1), B stays stage 11 — distinct
+      // from CantJoinRoom (code 2, reserved for "no room at slot", §13.7)
       b.sendPacket(76, (w) => {
         w.u16(0);
         w.u32(1);
@@ -645,10 +648,10 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const rejected = await b.nextPacket();
       expect(rejected.id).toBe(83);
-      expect(rejected.reader.u8()).toBe(2);
+      expect(rejected.reader.u8()).toBe(1); // WrongPassword
       expect(rejected.reader.remaining).toBe(0);
       await Bun.sleep(50);
-      expect(lines.some((l) => l.includes("ROOM_JOIN=success rejected: password mismatch at slot 0"))).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=success rejected: WrongPassword (code 1) at slot 0"))).toBe(true);
 
       // right password → success, B → stage 12
       b.sendPacket(76, (w) => {
@@ -1389,6 +1392,189 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(
         lines.some((l) => l.includes("slot clear id89 broadcast slot=1 sessionId=2 to 1 lobby peer(s)")),
       ).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  // — round G: lobby-arrival sync (78) + quick-join (77→84) ————————————————
+  // Evidence: the only C→S 77 builder is the quick-join sender (mode 8/2);
+  // the client's own leave sends bare78 on every stage→11 arrival (§13.11).
+
+  test("C→S 78 lobby arrival vacates the room and broadcasts id89", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      // A joins the empty seed room (members 0 → 1), tracker → 12.
+      a.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const j = await a.nextPacket();
+      expect(j.id).toBe(83);
+      const joined = await b.nextPacket(); // the76 join already moved the count
+      expect(joined.id).toBe(88);
+      expect(joined.reader.u16()).toBe(0); // slot
+      expect(joined.reader.u32()).toBe(1); // sid
+      expect(joined.reader.u16()).toBe(0x004);
+      expect(joined.reader.u8()).toBe(1); // members 0 → 1
+      expect(joined.reader.remaining).toBe(0);
+      // A's real client would now do the local leave + send bare78 (stage 11
+      // locally; our tracker still reads 12 → gate [11,12] must accept it).
+      a.sendPacket(78);
+      const u = await b.nextPacket(); // seed room emptied → sid-guarded clear
+      expect(u.id).toBe(89);
+      expect(u.reader.u16()).toBe(0); // slot
+      expect(u.reader.u32()).toBe(1); // sid
+      expect(u.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 78 lobbyArrival78 (empty)"))).toBe(true);
+      expect(
+        lines.some((l) => l.includes("lobby arrival vacated slot=0 deleted=true")),
+      ).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("C→S 78 from the lobby (never in a room) is a logged no-op", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      a.sendPacket(78);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 78 lobbyArrival78 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("vacated slot="))).toBe(false);
+      expect(b.hasQueuedPacket()).toBe(false); // no broadcast for a no-op
+      expect(a.hasQueuedPacket()).toBe(false); // no reply (78 is fire-and-forget)
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_QUICKJOIN=success: C→S 77 mode 8 → id84 + stage 12 + members broadcast", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomJoin: "success", roomQuickJoin: "success" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      // AutoJoin (lobby command 2012) → sub_4E86E4(this, nullptr) → 77 [u8 0, mode 8].
+      a.sendPacket(77, (w) => {
+        w.u8(0); // session count
+        w.u8(8); // mode 8 = AutoJoin NM
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(84);
+      expect(r.reader.u8()).toBe(0); // code 0 = success
+      expect(r.reader.u16()).toBe(0); // seed slot
+      expect(r.reader.u32()).toBe(1); // sessionId (client discards, §13.11)
+      expect(r.reader.u8()).toBe(0); // B → sub_62A785
+      expect(r.reader.u8()).toBe(0); // A → sub_62B5CA
+      expect(r.reader.remaining).toBe(0);
+      // Peer sees the member-count move (joiner already stage 12 → excluded).
+      const u = await b.nextPacket();
+      expect(u.id).toBe(88);
+      expect(u.reader.u16()).toBe(0);
+      expect(u.reader.u32()).toBe(1);
+      expect(u.reader.u16()).toBe(0x004);
+      expect(u.reader.u8()).toBe(1);
+      expect(u.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes("ROOM_QUICKJOIN=success pushed 84 slot=0 sessionId=1 mode=8")),
+      ).toBe(true);
+      expect(harness.rooms.get(0)?.members.size).toBe(1);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_QUICKJOIN=fail: 877 mode 2 → id84 [u8 2] CantFindEmptyRoom, stage unchanged", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomQuickJoin: "fail" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      a.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(2); // mode 2 = QuickJoin-MM (command 2015)
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(84);
+      expect(r.reader.u8()).toBe(2); // CantFindEmptyRoom → message box only
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_QUICKJOIN=fail pushed 84 [u8 2]"))).toBe(true);
+      // stage unchanged: a follow-up entry packet must still be accepted at 11
+      a.sendPacket(64, (w) => w.u16(0));
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 64 lobbyPage64: index=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("ignored: client stage"))).toBe(false);
+    } finally {
+      a?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_QUICKJOIN=none: mode 8 keeps the legacy ROOM_LEAVE=id156 path", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      a.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const j = await a.nextPacket();
+      expect(j.id).toBe(83);
+      // mode 8 with the knob off → fall through to ROOM_LEAVE (binding model).
+      a.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(8);
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(156);
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_LEAVE=id156 pushed"))).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_QUICKJOIN"))).toBe(false);
     } finally {
       a?.close();
       b?.close();

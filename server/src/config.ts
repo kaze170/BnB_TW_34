@@ -47,12 +47,22 @@
  *   ROOM_NAME           room-name base for ROOM_LIST seeds (default "Room")
  *                        single uses it verbatim; multi appends ` 0`/` 1`/` 2`
  *   ROOM_LEAVE          none | id156                      (default none — see PROTOCOL.md §13.8)
- *                        none   → C→S 77 (leave room) is only logged; clientStage stays as-is
+ *                        none   → C→S 77 is only logged; clientStage stays as-is
  *                        id156  → vacate the connection's room membership (room deleted
  *                                 when the last member leaves; disconnects vacate too),
  *                                 answer 77 with S→C 156 [empty] → client returns to lobby
- *                                 (CGameStage table → sub_518501 → sub_62F96A(11); pairing
- *                                  with 77 is inferred, §13.8) → tracker sets stage 11
+ *                                 (CGameStage table → sub_518501 → sub_62F96A(11)) →
+ *                                 tracker sets stage 11. Round-G evidence: the real client's
+ *                                 ONLY 77 builder is the quick-join sender (ROOM_QUICKJOIN);
+ *                                 its own leave path sends C→S 78 instead — the lobbyArrival78
+ *                                 handler below vacates membership on 78.
+ *   ROOM_QUICKJOIN      none | success | fail             (default none — §13.11)
+ *                        none   → C→S 77 mode 8/2 falls through to ROOM_LEAVE (legacy model)
+ *                        success→ mode 8 (AutoJoin NM) / 2 (QuickJoin-MM) = quick-join:
+ *                                 lowest empty password-less room → member added, stage 12,
+ *                                 S→C 84 [u8 0, u16 slot, u32 sessionId, u8 0, u8 0] (+88
+ *                                 members broadcast); none open → 84 [u8 2] CantFindEmptyRoom
+ *                        fail   → always 84 [u8 2] CantFindEmptyRoom
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -67,6 +77,15 @@ export type RoomJoinMode = "none" | "success" | "fail";
 export type RoomCreateMode = "none" | "success" | "fail";
 export type RoomListMode = "none" | "single" | "multi";
 export type RoomLeaveMode = "none" | "id156";
+/**
+ * C→S 77 quick-join branch (PROTOCOL.md §13.11): the ONLY77 builder
+ * (`sub_4E86E4`, L206437) is called only from autojoin/quick-join senders
+ * (lobby commands 2012/2015, the autojoin-type dialog, S→C 239's pending
+ * branch) — mode 8 = AutoJoin(NM), 2 = QuickJoin-MM. When this knob is on,
+ * mode∈{2,8} answers S→C 84 instead of falling through to the ROOM_LEAVE
+ * path; `none` (default) preserves the original 77→156 leave model.
+ */
+export type RoomQuickJoinMode = "none" | "success" | "fail";
 
 export interface ServerConfig {
   host: string;
@@ -84,6 +103,7 @@ export interface ServerConfig {
   roomList: RoomListMode;
   roomName: string;
   roomLeave: RoomLeaveMode;
+  roomQuickJoin: RoomQuickJoinMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -139,6 +159,10 @@ export function loadConfig(): ServerConfig {
   if (roomLeave !== "none" && roomLeave !== "id156") {
     throw new Error("ROOM_LEAVE must be none|id156");
   }
+  const roomQuickJoin = envStr("ROOM_QUICKJOIN", "none");
+  if (roomQuickJoin !== "none" && roomQuickJoin !== "success" && roomQuickJoin !== "fail") {
+    throw new Error("ROOM_QUICKJOIN must be none|success|fail");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -159,6 +183,7 @@ export function loadConfig(): ServerConfig {
     roomList: roomList as RoomListMode,
     roomName: envStr("ROOM_NAME", "Room"),
     roomLeave: roomLeave as RoomLeaveMode,
+    roomQuickJoin: roomQuickJoin as RoomQuickJoinMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),

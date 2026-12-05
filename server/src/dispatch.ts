@@ -22,7 +22,14 @@
  * stages the tracker does not fully enumerate (§10 status).
  */
 
-import type { PostLobbyPush, RoomCreateMode, RoomJoinMode, RoomLeaveMode, RoomListMode } from "./config.ts";
+import type {
+  PostLobbyPush,
+  RoomCreateMode,
+  RoomJoinMode,
+  RoomLeaveMode,
+  RoomListMode,
+  RoomQuickJoinMode,
+} from "./config.ts";
 import type { PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
@@ -175,6 +182,8 @@ export function registerLobbyHandlers(
     roomList: RoomListMode;
     roomName: string;
     roomLeave: RoomLeaveMode;
+    /** C→S 77 quick-join branch (§13.11) — mode 8/2 → S→C 84 when enabled. */
+    roomQuickJoin: RoomQuickJoinMode;
     /** Server-side room state (§13.7) — one registry per harness/server. */
     rooms: RoomRegistry;
     /**
@@ -185,7 +194,7 @@ export function registerLobbyHandlers(
     notifier: RoomNotifier;
   },
 ): void {
-  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, rooms, notifier } = opts;
+  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, roomQuickJoin, rooms, notifier } = opts;
   const logOnly = (id: number, name: string): void => {
     dispatcher.register(id, name, (conn) => {
       conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
@@ -297,9 +306,11 @@ export function registerLobbyHandlers(
           return;
         }
         if (room.password !== "" && room.password !== join.password) {
-          conn.sendPacket(83, (w) => w.u8(2));
+          // §13.7: 83 code 1 = WrongPassword (distinct from 2 = CantJoinRoom,
+          // which stays for "no room at slot" — round G distinct-result-codes).
+          conn.sendPacket(83, (w) => w.u8(1));
           conn.log.info(
-            `${conn.ip} ROOM_JOIN=success rejected: password mismatch at slot ${room.slot} (sendSeed=${conn.sendSeed})`,
+            `${conn.ip} ROOM_JOIN=success rejected: WrongPassword (code 1) at slot ${room.slot} (sendSeed=${conn.sendSeed})`,
           );
           return;
         }
@@ -327,13 +338,14 @@ export function registerLobbyHandlers(
     },
     [11], // join reads the lobby's slot vector (L205152) — only valid from the list view
   );
-  // 77 = leave room: u8 count, count×u8, u8 mode (§13.8). Sent from the
-  // in-room stage (stage 12) or the lobby's room mode (11); the sender shares
-  // CLobbyStage's +7342/+7667 guard fields. With ROOM_LEAVE=id156 the server
-  // answers with S→C 156 [empty] — the CGameStage table routes it to
-  // sub_518501, which does sub_62F96A(11) (Normal; 20 if sub_6214E5) and
-  // returns the client to the lobby (§13.8: pairing inferred by elimination —
-  // it is the only in-room-stage entry that sets stage 11).
+  // 77 = u8 count, count×u8, u8 mode (§13.8/§13.11). Round-G evidence: the
+  // ONLY 77 builder is `sub_4E86E4` (L206437), called exclusively from
+  // quick-join senders — lobby commands 2012 AutoJoin (mode 8) / 2015
+  // QuickJoin-MM (mode 2), the autojoin-type dialog, and S→C 239's pending
+  // branch — so mode 8/2 = quick-join request when ROOM_QUICKJOIN is on
+  // (answer S→C 84, §13.11). Other modes and the knob-off default keep the
+  // original ROOM_LEAVE=id156 model (S→C 156 → sub_518501 → stage 11).
+  // The client's OWN leave path sends C→S 78 instead (handler below).
   dispatcher.register(
     77,
     "roomLeave77",
@@ -345,6 +357,40 @@ export function registerLobbyHandlers(
       conn.log.info(
         `${conn.ip} C→S 77 roomLeave77: sessions=[${sessions.join(",")}] mode=${mode}`,
       );
+      if (roomQuickJoin !== "none" && (mode === 8 || mode === 2)) {
+        // Quick-join (§13.11): pick the lowest empty password-less room.
+        // Stage gate keeps the sender in the lobby — the joiner is excluded
+        // from the members broadcast exactly like a76 join.
+        if (roomQuickJoin === "fail") {
+          conn.sendPacket(84, (w) => w.u8(2)); // CantFindEmptyRoom → message box only
+          conn.log.info(`${conn.ip} ROOM_QUICKJOIN=fail pushed 84 [u8 2] (sendSeed=${conn.sendSeed})`);
+          return;
+        }
+        const room = rooms.findQuickJoin();
+        if (!room) {
+          conn.sendPacket(84, (w) => w.u8(2)); // CantFindEmptyRoom
+          conn.log.info(`${conn.ip} ROOM_QUICKJOIN=success: no open room → 84 [u8 2] (sendSeed=${conn.sendSeed})`);
+          return;
+        }
+        // S→C 84 code0 → strategy vt+20 (sub_4F2C2E, no further reads):
+        // u16 slot, u32 (client discards — sessionId comes from the local
+        // slot), u8 B, u8 A (sub_62A785 / sub_62B5CA — zeros like 83).
+        conn.sendPacket(84, (w) => {
+          w.u8(0);
+          w.u16(room.slot);
+          w.u32(room.sessionId);
+          w.u8(0); // B → sub_62A785
+          w.u8(0); // A → sub_62B5CA
+        });
+        conn.log.info(
+          `${conn.ip} ROOM_QUICKJOIN=success pushed 84 slot=${room.slot} sessionId=${room.sessionId} mode=${mode} (sendSeed=${conn.sendSeed})`,
+        );
+        conn.setClientStage(12, "S→C 84 quick-join success"); // vt+20 → sub_62F96A(12)
+        room.members.add(conn);
+        conn.inRoomSlot = room.slot;
+        notifier.membersChanged(room);
+        return;
+      }
       if (roomLeave === "id156") {
         // Vacate first (bookkeeping), then the stage transition, then the
         // evidenced slot broadcast — the leaver is back in stage 11, so both
@@ -358,6 +404,28 @@ export function registerLobbyHandlers(
           if (vacated.deleted) notifier.deleted(vacated.room);
           else notifier.membersChanged(vacated.room);
         }
+      }
+    },
+    [11, 12],
+  );
+  // 78 = lobby-arrival sync (§13.11): the bare C→S 78 (`sub_62F476`, L495896)
+  // is sent on EVERY stage→11 transition — S→C 156's handler, the local leave
+  // command path (CGameStage → sub_518501), chatting/exchange exits, and the
+  // S→C 100 stage directive. The real client's own room-leave therefore
+  // notifies the server ONLY via 78: vacate any membership and broadcast the
+  // evidenced slot update (88 count move / 89 clear) — idempotent for arrivals
+  // that were never in a room. Gate [11,12]: the client is already at 11 when
+  // it sends, while our tracker may still read 12 (client-initiated leave).
+  dispatcher.register(
+    78,
+    "lobbyArrival78",
+    (conn) => {
+      conn.log.info(`${conn.ip} C→S 78 lobbyArrival78 (empty)`);
+      const vacated = rooms.vacate(conn);
+      if (vacated) {
+        conn.log.info(`${conn.ip} lobby arrival vacated slot=${vacated.room.slot} deleted=${vacated.deleted}`);
+        if (vacated.deleted) notifier.deleted(vacated.room);
+        else notifier.membersChanged(vacated.room);
       }
     },
     [11, 12],
