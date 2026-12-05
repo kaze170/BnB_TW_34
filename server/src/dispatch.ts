@@ -21,6 +21,7 @@
  * entry sequence, C→S 12, and the round-I state-sync/click ids 73/66 are
  * deliberately ungated — their senders span stages the tracker does not fully
  * enumerate (§10 status; senders inventoried in notes_c2s_census.txt).
+ * Round J adds the C→S 85–104 slot-stage side-protocol (§13.12).
  */
 
 import type {
@@ -606,4 +607,115 @@ export function registerLobbyHandlers(
       throw e;
     }
   });
+}
+
+
+/**
+ * Round J — C→S 85–104 slot-stage side-protocol (PROTOCOL.md §13.12).
+ *
+ * The in-room/prep client builds these through the CSlotStage family
+ * (parallel senders: CChattingStage = stage 16, CPrepareStage = stage 12,
+ * CPrepareStagePractice = stage 18, CExchangeStage = stage 17, CGameStage =
+ * stage 13 — stage factory sub_63394B). All sends are rate-limited by
+ * sub_661042 (200 ms) and set optimistic local state — no client-side wait
+ * evidences a response, so the server absorbs: parse + validate + log.
+ * Shapes come from notes_slotstage_85_104.txt (every build site dumped).
+ */
+function registerAbsorb(
+  dispatcher: Dispatcher,
+  id: number,
+  stages: readonly number[] | undefined,
+  describe: (r: PayloadReader) => string,
+  strictTail = true,
+): void {
+  dispatcher.register(id, `slotStage${id}`, (conn, reader) => {
+    try {
+      const detail = describe(reader);
+      if (strictTail && reader.remaining !== 0) {
+        throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      }
+      const tail = reader.remaining > 0 ? ` tail=${reader.remaining} byte(s)` : "";
+      conn.log.info(`${conn.ip} C→S ${id} slotStage${id}: ${detail}${tail}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S ${id} slotStage${id}: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, stages);
+}
+
+export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
+  // --- parallel family (stages 12/16/18): two shapes per id, the prepare
+  // variant appends a u32 (dword_9192AC+136, a global id) ---
+  registerAbsorb(dispatcher, 85, [12, 16, 18], (r) => {
+    const v = r.u8();
+    return r.remaining > 0 ? `v=${v} id=${r.u32()}` : `v=${v}`;
+  });
+  registerAbsorb(dispatcher, 86, [12, 16, 18], (r) => {
+    const v = r.u16();
+    return r.remaining > 0 ? `v=${v} extra=${r.u32()}` : `v=${v}`;
+  });
+  // 87/90: one packed byte (a3 & 0xF | 16 * a2 — high/low nibble)
+  registerAbsorb(dispatcher, 87, [12, 16, 18], (r) => {
+    const v = r.u8();
+    return `v=${v} (hi=${v >> 4} lo=${v & 15})`;
+  });
+  registerAbsorb(dispatcher, 88, [12, 16, 18], (r) => `a=${r.u8()} b=${r.u8()}`);
+  registerAbsorb(dispatcher, 90, [12, 16, 18], (r) => {
+    const v = r.u8();
+    return `v=${v} (hi=${v >> 4} lo=${v & 15})`;
+  });
+  registerAbsorb(dispatcher, 91, [12, 16, 18], (r) => `key=${r.u32()} v=${r.u8()}`);
+  registerAbsorb(dispatcher, 92, [12, 16, 18], (r) => `key=${r.u32()} v=${r.u8()}`);
+
+  // --- prepare-family only ---
+  // 89: four bytes; senders are CPrepareStrategyAIBattle/Tutorial command
+  // handlers (stage 12/18).
+  registerAbsorb(dispatcher, 89, [12, 18], (r) => `b=[${r.u8()},${r.u8()},${r.u8()},${r.u8()}]`);
+  // 93: start-game request — grade gate sub_6213C4 (else "InvalidGradeToStart"),
+  // u32 = dword_9192AC+136; senders in CPrepareStagePractice.
+  registerAbsorb(dispatcher, 93, [12, 18], (r) => `userId=${r.u32()}`);
+  // 96: caller is CPrepareStagePractice::sub_4F7991 (cmds 3600/3700) only.
+  registerAbsorb(dispatcher, 96, [18], (r) => `a=${r.u8()} b=${r.u8()}`);
+
+  // 94: [str] — chat/emote text, three stage families (12/16/17).
+  registerAbsorb(dispatcher, 94, [12, 16, 17, 18], (r) => `text="${r.str()}"`);
+  // 95: item-box action [u8,u8,u8,u16] — CSlotStage pair plus CGameStage (13)
+  // and CExchangeStage (17) CItemBoxOwner sites.
+  registerAbsorb(dispatcher, 95, [12, 13, 16, 17, 18], (r) => `b=[${r.u8()},${r.u8()},${r.u8()}] v=${r.u16()}`);
+
+  // --- chatting-stage only (stage 16) ---
+  registerAbsorb(dispatcher, 97, [16], (r) => `text="${r.str()}"`);
+  // 99: [u8 slot, u16 count, count×{u32,u32,u32}] — chatting slot records.
+  registerAbsorb(dispatcher, 99, [16], (r) => {
+    const slot = r.u8();
+    const count = r.u16();
+    const triples: string[] = [];
+    for (let i = 0; i < count; i++) triples.push(`${r.u32()}/${r.u32()}/${r.u32()}`);
+    return `slot=${slot} count=${count} [${triples.join(", ")}]`;
+  });
+
+  // 98: shared helper sub_4DAB2E(a1) — callers span lobby (L197788), shop
+  // (L350745, L422662) and guild (L340129) → ungated.
+  registerAbsorb(dispatcher, 98, undefined, (r) => `v=${r.u8()}`);
+
+  // --- exchange-stage (17): 100 has an unmapped conditional tail when
+  // mode==3 (sub_5C8912 appends records) — log it, don't require EOF ---
+  registerAbsorb(
+    dispatcher,
+    100,
+    [17],
+    (r) => `mode=${r.u8()}`,
+    false, // tail bytes (mode 3) are documented but unmapped
+  );
+  registerAbsorb(dispatcher, 101, [17], (r) => `text="${r.str()}"`);
+
+  // 103: CMyPageDialog button [u8,u8] — the singleton dialog opens from an
+  // S→C push on many stages → ungated.
+  registerAbsorb(dispatcher, 103, undefined, (r) => `a=${r.u8()} b=${r.u8()}`);
+  // 104: CAdminPopupDlg row action (lobby room-row admin popup,
+  // sub_4E3DBD L202577) [u16 roomNo, u32 sessionId, u8 idx] → lobby only.
+  registerAbsorb(dispatcher, 104, [11], (r) => `roomNo=${r.u16()} sessionId=${r.u32()} idx=${r.u8()}`);
 }

@@ -11,6 +11,7 @@ import {
   Dispatcher,
   registerLobbyHandlers,
   registerPostLoginHandlers,
+  registerSlotStageHandlers,
 } from "./dispatch.ts";
 import { startServer } from "./net/server.ts";
 import { makeLogger } from "./log.ts";
@@ -29,6 +30,7 @@ const notifier = createRoomNotifier(cfg.roomList, peers, log);
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
 registerPostLoginHandlers(dispatcher);
+registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
 registerLobbyHandlers(dispatcher, {
   postLobby: cfg.postLobby,
   roomJoin: cfg.roomJoin,

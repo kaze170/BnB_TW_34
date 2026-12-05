@@ -369,7 +369,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 121 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 126 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -749,3 +749,55 @@ S→C 239 pending branch ───────────┤    → member + st
 - **C→S 78/82/9** are therefore arrival/ack traffic — the reference server logs them (78 additionally vacates) and does not answer 78/82.
 
 **Server knobs**: `ROOM_QUICKJOIN=none|success|fail` (77 mode 8/2 → 84), `ROOM_LEAVE=none|id156` (legacy 77 path), `ROOM_LIST` gates the 78-triggered 88/89 broadcasts, `ROOM_DETAIL=none|success|fail` (67 → 86, §13.8).
+
+### 13.12 Slot-stage side-protocol — C→S 85–104 (round J)
+
+The in-room client also builds a rate-limited (`sub_661042`, 200 ms) family of
+C→S packets through the **CSlotStage** hierarchy. All build sites were dumped to
+[`notes_slotstage_85_104.txt`](notes_slotstage_85_104.txt); every sender sets
+optimistic local state (`this+2550/2555` pending flags) and **no client-side wait
+evidences a response** — the reference server therefore absorbs them (parse +
+validate + log; handler names `slotStageNN`, no knob).
+
+**Stage factory `sub_63394B` (L499699)** — which class serves which stage number
+(vftable writes verified):
+
+| stage | class | notes |
+|-------|-------|-------|
+| 1 | `CLoginStage` | two sizes by config bit4 (0x1ACC / 0x9B04) |
+| 11 | `CLobbyStage` | 0x7DF8 (§13) |
+| **12** | **`CPrepareStage`** | 0x9B30 — Normal create/join/quick-join land here (§13.10) |
+| 13 | `CGameStage` | in-match |
+| **16** | **`CChattingStage`** | Exchange create/join land here (§13.10) |
+| **17** | **`CExchangeStage`** | Exchange flag≠0 variant |
+| **18** | **`CPrepareStagePractice`** | `CPrepareStage` subclass — special-create (id90) lands here |
+| 20 | `CSquareStage` | gated config bit36 |
+
+**Catalog** (shape = bytes after the id; stages = evidenced sender stages):
+
+| id | shape | stages | senders / notes |
+|----|-------|--------|-----------------|
+| 85 | `[u8]` **or** `[u8, u32]` | 12, 16, 18 | chatting `sub_4D3A76` (L188103, v = 0/1 state probe, may instead bail to stage 11 + C→S 78) / prepare `sub_4FCF18` (L222902, appends `dword_9192AC+136`) |
+| 86 | `[u16]` **or** `[u16, u32]` | 12, 16, 18 | `sub_4D3BA3` (L188130) / `sub_4F9562` (L219892, appends `sub_50B00C(dword_8D18A8)`) |
+| 87 | `[u8]` packed `a3&0xF \| 16*a2` | 12, 16, 18 | `sub_4D9FBE` (L193348) / `sub_4F95F2` (L219921) |
+| 88 | `[u8, u8]` | 12, 16, 18 | `sub_4DA048` (L193372) / `sub_4F7327` (L217991) / `sub_4F9697` (L219955) |
+| 89 | `[u8×4]` | 12, 18 | `CPrepareStrategyAIBattle`/`CPrepareStrategyTutorial` command handlers (L229451/229885/231389/231515, cmds 3400/4000/4008/4100 families) |
+| 90 | `[u8]` packed (as 87) | 12, 16, 18 | `sub_4DA0C5` (L193396) / `sub_4F975D` (L219987) |
+| 91 | `[u32, u8]` | 12, 16, 18 | `sub_4D69C8` (L190525) / `sub_5031B5` (L227419); u32 = `sub_62A5DF(slot, …)` slot key |
+| 92 | `[u32, u8]` | 12, 16, 18 | `sub_4D6180` (L190105) / `sub_502AE6` (L227080) |
+| 93 | `[u32]` | 12, 18 | **start-game request** — grade gate `sub_6213C4` (else `InvalidGradeToStart` box), `this+2555:=3` pending; u32 = `dword_9192AC+136`; caller `CPrepareStagePractice::sub_4F7D9B` (L218480) + prepare paths (L227676/L228033) |
+| 94 | `[str]` | 12, 16, 17, 18 | `CChattingStage::sub_4D6F47` (L191182) / `CPrepareStage::sub_5034D7` (L227949) / `CExchangeStage::sub_5C779E` (L403940) |
+| 95 | `[u8, u8, u8, u16]` | 12, 13, 16, 17, 18 | item-box action (`CItemBoxOwner` mixin): slot-stage pair (L187933/L220676) + `CGameStage` (L249545/L252082/L252586) + `CExchangeStage` (L400352) |
+| 96 | `[u8, u8]` | 18 | only caller `CPrepareStagePractice::sub_4F7991` (cmds 3600/3700, L218267/218272) |
+| 97 | `[str]` | 16 | `sub_4CF61D` (L184649), chatting family only |
+| 98 | `[u8]` | any | shared helper `sub_4DAB2E(a1)` (L193977) — callers: stage-base (L197788), guild (L340129), shop (L350745/L422662); also invoked by S→C 261's ok path (§13.7) |
+| 99 | `[u8 slot, u16 count, count×{u32,u32,u32}]` | 16 | `sub_4D4213` (L188504) — chatting slot records (3528-byte rows at `this+2551`) |
+| 100 | `[u8 mode]` (+ tail when mode=3) | 17 | `CExchangeStage::sub_5C37AD` (L400601); mode 3 → `sub_5C8912` appends `[write(this+5), count, count×36-byte records]` — **tail unmapped**, absorbed with a `tail=N` note instead of an EOF check |
+| 101 | `[str]` | 17 | `sub_5C42F1` (L401140) |
+| 103 | `[u8, u8]` | any | `CMyPageDialog::sub_593DFD` button (L363262) — dialog singleton opens from an S→C push on many stages → ungated |
+| 104 | `[u16 roomNo, u32 sessionId, u8 idx]` | 11 | `CAdminPopupDlg` row action (`sub_4E1F86` L200716 → `sub_4E1D7C` L200512); the popup is built by the lobby room-row action `sub_4E3DBD` (L202577) → gate `[11]` |
+
+Malformed shapes (overrun / trailing bytes) warn and keep the connection alive
+(same policy as the 76 parser — an uncaught `PayloadError` would hit
+`Connection.feed`'s catch and drop the socket). 100's mode-3 tail is the one
+deliberate non-strict parse. Server knobs: **none** (absorb-only, no response).

@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 121 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 126 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + slot-stage absorb 85–104 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -109,6 +109,18 @@ Configuration (environment variables, see `src/config.ts`):
   warn without dropping the connection. This round also corrected §13.4: the
   leave flow pairs 12 with **73**, not 389 (389's only sender is the S→C 381
   handler `sub_630792`).
+- **slot-stage side-protocol** (round J, §13.12): the in-room client builds
+  **C→S 85–104** through the CSlotStage family — stage factory `sub_63394B`
+  maps 12=`CPrepareStage` (our join/create target), 16=`CChattingStage`
+  (Exchange), 17=`CExchangeStage`, 18=`CPrepareStagePractice` (special-create),
+  13=`CGameStage`. All 19 ids are absorbed (`slotStageNN`: parse + validate +
+  log, no response — the client waits on optimistic local state only), each
+  gated to its evidenced stages (e.g. 89/93 `[12,18]`, 97/99 `[16]`,
+  100/101 `[17]`, 96 `[18]`, 104 `[11]`; 98/103 ungated because their senders
+  span stages). Shapes: 85/86 carry a prepare-only trailing u32, 87/90 are
+  nibble-packed bytes, 93 is the start-game request (grade-gated), 99 is a
+  `[u8, u16, count×3×u32]` record push. Malformed input warns without dropping
+  the connection; 100's mode-3 tail stays unmapped (logged as `tail=N`).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -166,7 +178,7 @@ Configuration (environment variables, see `src/config.ts`):
 - **Click/profile pairing**: C→S 66 is absorbed, but no client-side wait or
   handler ties it to a response — if a real-server capture shows the answer
   (likely typed S→C 73 `PUserInfoResult`), wire it behind a knob.
-- **Slot-stage side-protocol**: the in-room client also builds C→S 85–104
-  (`CSlotStage`/`CPrepareStage` family, 200 ms `sub_661042`) — senders and
-  bodies are inventoried in `notes_c2s_census.txt` but not yet mapped or
-  absorbed.
+- **Slot-stage responses**: C→S 85–104 are absorbed (§13.12), but no client
+  wait evidences what the reference server answers (start-game 93, slot
+  setters 85–92, …) — a real-server capture would settle it. C→S 100's
+  mode-3 tail (`sub_5C8912` records) is logged, not parsed.

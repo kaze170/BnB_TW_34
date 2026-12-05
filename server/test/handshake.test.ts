@@ -12,6 +12,7 @@ import {
   Dispatcher,
   registerLobbyHandlers,
   registerPostLoginHandlers,
+  registerSlotStageHandlers,
 } from "../src/dispatch.ts";
 import { startServer, type RunningServer } from "../src/net/server.ts";
 import { nullLogger } from "../src/log.ts";
@@ -65,6 +66,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const peers = new Set<Connection>();
   const notifier = createRoomNotifier(cfg.roomList, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
+  registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
   registerLobbyHandlers(dispatcher, {
     postLobby: cfg.postLobby,
     roomJoin: cfg.roomJoin,
@@ -1820,6 +1822,219 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       });
       await Bun.sleep(100);
       expect(lines.some((l) => l.includes("C→S 80 roomStateSync80: count=2 states=[0,12]"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+
+  // — round J: slot-stage side-protocol (C→S 85–104, §13.12) ——————————————
+  // Absorb-only: shapes from notes_slotstage_85_104.txt; gates from the
+  // stage factory (12=CPrepareStage, 16=CChattingStage, 17=CExchangeStage,
+  // 18=CPrepareStagePractice, 13=CGameStage).
+
+  async function joinSeamRoom(
+    harness: ReturnType<typeof startHarness>,
+    client: ClientSim,
+  ): Promise<void> {
+    const room = harness.rooms.create("Room5", "");
+    expect(room).not.toBeNull();
+    client.sendPacket(76, (w) => {
+      w.u16(room!.slot);
+      w.u32(room!.sessionId);
+      w.str("");
+      w.u8(0);
+    });
+    const j = await client.nextPacket();
+    expect(j.id).toBe(83);
+    expect(j.reader.u8()).toBe(0);
+  }
+
+  test("slot-stage absorb at stage12: parallel-family shapes 85–92", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      await joinSeamRoom(harness, client); // → stage 12
+      client.sendPacket(85, (w) => w.u8(1)); // chatting shape
+      client.sendPacket(85, (w) => {
+        // prepare shape appends the global id
+        w.u8(2);
+        w.u32(0x11223344);
+      });
+      client.sendPacket(86, (w) => w.u16(5));
+      client.sendPacket(86, (w) => {
+        w.u16(6);
+        w.u32(7);
+      });
+      client.sendPacket(87, (w) => w.u8(0x23));
+      client.sendPacket(88, (w) => {
+        w.u8(1);
+        w.u8(2);
+      });
+      client.sendPacket(90, (w) => w.u8(0x14));
+      client.sendPacket(91, (w) => {
+        w.u32(0xabc);
+        w.u8(1);
+      });
+      client.sendPacket(92, (w) => {
+        w.u32(0xdef);
+        w.u8(0);
+      });
+      await Bun.sleep(150);
+      expect(lines.some((l) => l.includes("slotStage85: v=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage85: v=2 id=287454020"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage86: v=5"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage86: v=6 extra=7"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage87: v=35 (hi=2 lo=3)"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage88: a=1 b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage90: v=20 (hi=1 lo=4)"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage91: key=2748 v=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage92: key=3567 v=0"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // no evidenced response
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("slot-stage absorb at stage12: prepare-only 89/93/94/95; malformed 89 warns", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      await joinSeamRoom(harness, client);
+      client.sendPacket(89, (w) => {
+        w.u8(4);
+        w.u8(5);
+        w.u8(6);
+        w.u8(7);
+      });
+      client.sendPacket(93, (w) => w.u32(123)); // start-game request (userId)
+      client.sendPacket(94, (w) => w.str("hi"));
+      client.sendPacket(95, (w) => {
+        w.u8(1);
+        w.u8(2);
+        w.u8(3);
+        w.u16(4);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("slotStage89: b=[4,5,6,7]"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage93: userId=123"))).toBe(true);
+      expect(lines.some((l) => l.includes('slotStage94: text="hi"'))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage95: b=[1,2,3] v=4"))).toBe(true);
+      // malformed: 89 claims four bytes, provides two → warn, connection kept
+      client.sendPacket(89, (w) => {
+        w.u8(1);
+        w.u8(2);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("slotStage89: malformed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("slot-stage gates: 89/96 dropped at 11, 97/99 need 16, 100 needs 17, 96 needs 18", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      // stage 11 (lobby): prepare/chat/exchange ids are out of scope
+      client.sendPacket(89, (w) => {
+        w.u8(1);
+        w.u8(2);
+        w.u8(3);
+        w.u8(4);
+      });
+      client.sendPacket(97, (w) => w.str("x"));
+      client.sendPacket(99, (w) => {
+        w.u8(0);
+        w.u16(0);
+      });
+      client.sendPacket(100, (w) => w.u8(1));
+      client.sendPacket(96, (w) => {
+        w.u8(1);
+        w.u8(2);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("C→S 89 ignored: client stage 11, expected 12/18"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 97 ignored: client stage 11, expected 16"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 99 ignored: client stage 11, expected 16"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 100 ignored: client stage 11, expected 17"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 96 ignored: client stage 11, expected 18"))).toBe(true);
+      // join → stage 12: 89 now absorbs; 97 still stage-16-only
+      await joinSeamRoom(harness, client);
+      client.sendPacket(89, (w) => {
+        w.u8(9);
+        w.u8(8);
+        w.u8(7);
+        w.u8(6);
+      });
+      client.sendPacket(97, (w) => w.str("y"));
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("slotStage89: b=[9,8,7,6]"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 97 ignored: client stage 12, expected 16"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("slot-stage ungated: 98 (shared helper) and 103 (my-page dialog) absorb at stage 1", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(98, (w) => w.u8(1));
+      client.sendPacket(103, (w) => {
+        w.u8(2);
+        w.u8(3);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("slotStage98: v=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("slotStage103: a=2 b=3"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("slot-stage 104 (admin popup): gated [11] — dropped at 1, absorbed in lobby", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(104, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.u8(2);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 104 ignored: client stage 1, expected 11"))).toBe(true);
+      client.sendPacket(314);
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+      client.sendPacket(104, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.u8(2);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("slotStage104: roomNo=0 sessionId=1 idx=2"))).toBe(true);
       expect(client.isConnected()).toBe(true);
     } finally {
       client.close();
