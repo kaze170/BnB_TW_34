@@ -1,0 +1,581 @@
+
+######## CStage::sub_4E1393 (36 ids)
+  0 -> sub_62EF15
+  1 -> sub_4DB54F
+  2 -> sub_62EF15
+  3 -> sub_4C50F2
+  7 -> sub_630792
+  8 -> sub_5B78E7
+  31 -> sub_62EF15
+  64 -> sub_4BF108
+  72 -> sub_4C5051
+  188 -> sub_4DBE0A
+  189 -> sub_4DB3E7
+  191 -> sub_4DBE57
+  192 -> sub_4BBE30
+  196 -> sub_4DB622
+  198 -> sub_4DB62D
+  201 -> sub_4DB5DB
+  204 -> sub_4DB643
+  206 -> sub_50BED9
+  207 -> sub_5515D9
+  208 -> sub_4DEF00
+  211 -> sub_4DB8F5
+  213 -> sub_4DB992
+  224 -> sub_4DB992
+  232 -> sub_4DBDE4
+  235 -> sub_4DBDE4
+  237 -> sub_4DC567
+  240 -> sub_4C5168
+  248 -> sub_4DBE62
+  250 -> sub_63FA88
+  251 -> sub_63DD3F
+  252 -> sub_63FD1D
+  253 -> sub_63FC3C
+  254 -> sub_63FCE9
+  256 -> sub_4DB778
+  260 -> sub_4C5168
+  362 -> sub_402989
+
+######## CGameStage::sub_524A9A (34 ids)
+  0 -> sub_520F79
+  1 -> sub_518882
+  2 -> sub_51C680
+  5 -> sub_51FA39
+  76 -> sub_518045
+  127 -> sub_676292
+  142 -> sub_519BF3
+  143 -> sub_5188E5
+  144 -> sub_519D37
+  145 -> sub_518971
+  147 -> sub_51F086
+  148 -> sub_5177BC
+  149 -> sub_5198E5
+  151 -> sub_518A17
+  152 -> sub_518A17
+  154 -> sub_51EED5
+  156 -> sub_6214E5
+  157 -> sub_517974
+  159 -> sub_51A021
+  160 -> sub_51A12A
+  161 -> sub_5238EB
+  167 -> sub_51AB23
+  168 -> sub_517E86
+  169 -> sub_520917
+  170 -> sub_51AA63
+  171 -> sub_5209CD
+  172 -> sub_52463F
+  173 -> sub_51788F
+  174 -> sub_519A3A
+  176 -> sub_51ACB4
+  177 -> sub_516BF6
+  183 -> sub_517F13
+  184 -> sub_51BC2E
+  275 -> sub_51C37A
+
+######## CSquareStage::sub_5F0B15 (42 ids)
+  12 -> sub_5E9BA6
+  20 -> sub_5EF40F
+  69 -> sub_5E9693
+  72 -> sub_5E95EC
+  82 -> sub_5EBE59
+  83 -> sub_5EC7C5
+  208 -> sub_5E897C
+  261 -> sub_5E87A8
+  327 -> sub_5EACED
+  328 -> sub_5F08BF
+  330 -> sub_5F0878
+  331 -> sub_5EAE0D
+  332 -> sub_5E9763
+  333 -> sub_5E9803
+  334 -> sub_5EB1A0
+  335 -> sub_5EAE9D
+  336 -> sub_5EDD00
+  337 -> sub_5EDDA1
+  338 -> sub_5EDDCB
+  339 -> sub_5E8705
+  340 -> sub_5E8DB5
+  341 -> sub_5E98A9
+  342 -> sub_5F09D7
+  343 -> sub_5E9DC0
+  344 -> sub_5EB304
+  345 -> sub_5EB4DE
+  346 -> sub_5E87C8
+  347 -> sub_5E8B8B
+  348 -> sub_5EF600
+  349 -> sub_5EDE68
+  350 -> sub_5EF20B
+  351 -> sub_5EEA6F
+  352 -> sub_5EC6B5
+  354 -> sub_5EB200
+  355 -> sub_5E8772
+  374 -> sub_5ECE69
+  375 -> sub_5ECE69
+  376 -> sub_5ECF54
+  377 -> sub_5E8838
+  378 -> sub_5E8855
+  379 -> sub_5E8D56
+  380 -> sub_5E88AB
+
+######## sub_5BE9D6 (13 ids)
+  294 -> sub_5B735C
+  295 -> sub_5BDDF3
+  297 -> sub_5BBBC3
+  299 -> sub_5BC339
+  300 -> sub_5BBBB8
+  301 -> sub_5BBC12
+  302 -> sub_5B5A54
+  303 -> sub_5B5A5F
+  305 -> sub_5BE8B7
+  309 -> sub_5BC7C1
+  312 -> sub_5BD11B
+  314 -> sub_5AF54A
+  316 -> sub_662401
+
+######## CSessionStage::sub_4D9538 (2 ids)
+  0 -> sub_4D91B3
+  54 -> sub_4D9264
+
+######## CLobbyStage::sub_4EC5C2 (7 ids) @line 209302
+  0 -> sub_40274F
+  7 -> sub_4E75E8
+  64 -> sub_4C475F
+  87 -> sub_4E52D1
+  94 -> sub_40274F
+  196 -> sub_66249E
+  208 -> sub_655106
+
+######## CExchangeStage::sub_5C80FF (4 ids) @line 404094
+  1 -> sub_5C4352
+  7 -> sub_4D9281
+  104 -> sub_4D9281
+  116 -> sub_5C3D77
+
+
+======== HANDLER READ SEQUENCES ========
+
+## sub_40274F @L4199 (12 lines)
+   (no direct reads — likely delegates)
+
+## sub_402989 @L4347 (8 lines)
+   (no direct reads — likely delegates)
+
+## sub_4BBE30 @L166865 (38 lines)
+   u8(a2) == 0 ) | stream(a2, (int)v8)
+
+## sub_4BF108 @L169945 (45 lines)
+   u32(a2) | u8(a2)
+
+## sub_4C475F @L175062 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_4C5051 @L175494 (43 lines)
+   u16(a2) | u8(a2)
+
+## sub_4C50F2 @L175537 (33 lines)
+   u16(a2) | u8(a2)
+
+## sub_4C5168 @L175570 (28 lines)
+   u8(a2)
+
+## sub_4D91B3 NOT FOUND
+
+## sub_4D9264 @L192543 (9 lines)
+   u8(a1)
+
+## sub_4D9281 @L192552 (139 lines)
+   u8(a1) != 0 ) | u8(v1) | u32(v1) | u32(v1) | u16(v1)
+
+## sub_4DB3E7 @L194742 (12 lines)
+   u32(a1) | u32(a1)
+
+## sub_4DB54F @L194835 (25 lines)
+   u8(a1) | u8(a1) | u8(a1)
+
+## sub_4DB5DB @L194875 (15 lines)
+   stream(a1, (int)v1)
+
+## sub_4DB622 @L194890 (7 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DB62D @L194897 (7 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DB643 @L194911 (12 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DB778 @L194978 (27 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DB8F5 @L195078 (28 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DB992 @L195113 (12 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DBDE4 @L195354 (12 lines)
+   u32(a1) | u32(a1)
+
+## sub_4DBE0A @L195366 (18 lines)
+   u16(a1)
+
+## sub_4DBE57 @L195384 (7 lines)
+   (no direct reads — likely delegates)
+
+## sub_4DBE62 @L195391 (34 lines)
+   u8(a2) | u32(v2) | u8(v2) != 0 )
+
+## sub_4DC567 @L195988 (28 lines)
+   u16(a1) | u16(a1) | u16(a1) | u16(a1) | u16(a1)
+
+## sub_4DEF00 @L198092 (39 lines)
+   u8(a1) | u32(v1) | u8(v1) | u16(v1) | u32(v1) | u8(v1) | u8(v1)
+
+## sub_4E52D1 @L203737 (461 lines)
+   u8(*(_DWORD **)(a2 + 112)) )
+
+## sub_4E75E8 @L205559 (139 lines)
+   u8(a2) == 0 ) | u8(v3) | u32(v3) | u32(v3) | u16(v3)
+
+## sub_50BED9 @L234716 (41 lines)
+   stream(a2, (int)v8)
+
+## sub_516BF6 @L246634 (9 lines)
+   u16(a2)
+
+## sub_5177BC @L247546 (30 lines)
+   u8(a1) | u16(a1) | u16(a1) | u8(a1) | u16(a1)
+
+## sub_51788F @L247587 (23 lines)
+   u8(a1) | u8(a1) | u32(a1) | u32(a1) | u8(a1) | u8(a1)
+
+## sub_517974 @L247636 (43 lines)
+   u8(a1) | u8(a1) | u8(a1)
+
+## sub_517E86 @L247940 (30 lines)
+   u8(a2) | u16(a2) | u16(a2)
+
+## sub_517F13 @L247970 (19 lines)
+   u8(a1) | u8(a1) | u8(a1) | u8(a1)
+
+## sub_518045 @L248038 (131 lines)
+   u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u32(a1)
+
+## sub_518882 @L248596 (29 lines)
+   u16(a2) | u16(a2) | u32(a2)
+
+## sub_5188E5 @L248625 (21 lines)
+   u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1)
+
+## sub_518971 @L248646 (28 lines)
+   u8(a2) | u8(a2) | u8(a2)
+
+## sub_518A17 @L248674 (24 lines)
+   u16(a2)
+
+## sub_5198E5 @L249584 (82 lines)
+   u8(a2) | u8(a2) | u8(a2)
+
+## sub_519A3A @L249666 (52 lines)
+   u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1)
+
+## sub_519BF3 @L249718 (58 lines)
+   u8(a1) | u16(v1) | u8(v1) | u8(v1) | u8(v1) | u8(v1)
+
+## sub_519D37 @L249776 (94 lines)
+   u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u32(a2)
+
+## sub_51A021 @L249908 (43 lines)
+   u8(a2) | u8(a2) | u8(a2) | u8(a2)
+
+## sub_51A12A @L249951 (27 lines)
+   u8(a2)
+
+## sub_51AA63 @L250362 (40 lines)
+   u32(a2) | u8(a2) | u8(a2)
+
+## sub_51AB23 @L250402 (75 lines)
+   u8(a2) | u8(a2) | u8(a2)
+
+## sub_51ACB4 @L250477 (55 lines)
+   u32(a2) | u32(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2)
+
+## sub_51BC2E @L251314 (100 lines)
+   u8(a1) | u8(a1) | u8(a1) | u8(a1)
+
+## sub_51C37A @L251632 (28 lines)
+   u8(a1) | u32(a1) | u16(a1) | u16(a1) | u32(a1) | u32(a1) | strA(a1, Src)
+
+## sub_51C680 @L251766 (83 lines)
+   u8(a2) | u8(a2) != 0 ) | buf(a2, v19, 3u) | u32(a2) | buf(a2, v19, 3u) | u8(a2) | u32(a2) | u16(a2)
+
+## sub_51EED5 @L253784 (98 lines)
+   u16(a1) | u16(a1) | u8(a1) | u8(v2) | u16(v2) | u16(v2) | u8(v2) | u8(v2)
+
+## sub_51F086 @L253882 (310 lines)
+   u8(a2) | u16(a2) | u16(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u16(a2) | u16(a2) | u8(a2) | u8(a2) | u16(a2) | u16(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) != 0 ) | u32(a2)
+
+## sub_51FA39 @L254302 (350 lines)
+   u8(a2) | u16(a2) | u16(a2) | u16(a2) | u32(a2) | u16(a2) | u8(a2) | u16(a2) | u8(a2) | u16(a2) | u16(a2) | u16(a2) | u16(a2) | u8(a2) | u16(a2) | u8(a2) | u16(a2) | u8(a2) | u16(a2) | u16(a2) | u16(a2) | u8(a2) | strA(a2, v60)
+
+## sub_520917 @L255035 (36 lines)
+   u8(Block) | u32(Block) | u16(Block) | u8(Block)
+
+## sub_5209CD @L255071 (59 lines)
+   u32(a2) | u32(a2) | u32(a2) | u8(a2)
+
+## sub_520F79 @L255340 (52 lines)
+   u8(a1) | u32(a1) | u32(a1) | u32(a1) | u8(a1) | u8(a1)
+
+## sub_5238EB @L257225 (75 lines)
+   u8(a2)
+
+## sub_52463F @L257939 (67 lines)
+   u16(a1) | u16(a1) | u8(a1) | u32(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1) | u8(a1)
+
+## sub_5515D9 @L300344 (53 lines)
+   stream(a2, (int)v8)
+
+## sub_5AF54A @L385175 (10 lines)
+   (no direct reads — likely delegates)
+
+## sub_5B5A54 @L390017 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_5B5A5F @L390023 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_5B735C @L391407 (89 lines)
+   u32(a2) | u16(a2) | u32(a2) | strA(a2, v11) | strA(a2, v23) | strA(a2, v12)
+
+## sub_5B78E7 @L391652 (70 lines)
+   u32(a2) | strA(a2, v12) | strA(a2, v12) | strA(a2, v12) | u8(a2) | u32(a2) | u16(a2) | strA(a2, v12) | u32(a2) | u16(a2) | u32(a2) | u32(a2)
+
+## sub_5BBBB8 @L394688 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_5BBBC3 @L394694 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_5BBC12 @L394717 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_5BC339 @L395157 (49 lines)
+   u32(a2) != 0 )
+
+## sub_5BC7C1 @L395382 (37 lines)
+   u8(a2) | u8(a2) != 0 )
+
+## sub_5BD11B @L395843 (87 lines)
+   u8(a2) != 0 ) | u8(a2) | u32(v7)
+
+## sub_5BDDF3 @L396448 (82 lines)
+   u32(a2) | u8(a2) != 0 ) | u32(a2) | strA(a2, v12) | strA(a2, v12) | u8(a2) | strA(a2, v12) | u32(a2) | u16(a2) | strA(a2, v12) | u32(a2) | u8(a2) | u16(a2) | u32(a2) | u32(a2) | u32(a2) | strA(a2, v12) | u32(a2)
+
+## sub_5BE8B7 @L396974 (75 lines)
+   u16(a2) | u32(a2) | strA(a2, v12) | strA(a2, v9) | strA(a2, v10)
+
+## sub_5C3D77 @L400854 (33 lines)
+   (no direct reads — likely delegates)
+
+## sub_5C4352 @L401152 (43 lines)
+   u8(a1) == 0 )
+
+## sub_5E8705 @L430388 (28 lines)
+   u16(a2) | u16(a2) | u8(a2) | u32(a2)
+
+## sub_5E8772 @L430416 (13 lines)
+   u8(a2)
+
+## sub_5E87A8 @L430429 (11 lines)
+   (no direct reads — likely delegates)
+
+## sub_5E87C8 @L430440 (13 lines)
+   u32(a2) | u8(a2) | u8(a2)
+
+## sub_5E8838 @L430476 (15 lines)
+   (no direct reads — likely delegates)
+
+## sub_5E8855 @L430491 (22 lines)
+   u8(a2)
+
+## sub_5E88AB @L430513 (40 lines)
+   u16(a2) | u16(a2) | u16(a2)
+
+## sub_5E897C @L430566 (28 lines)
+   u8(a1) | u32(a1) | u8(a1) | u16(a1) | u32(a1) | u8(a1) | u8(a1)
+
+## sub_5E8B8B @L430715 (18 lines)
+   u16(a2) | u32(a2) | u8(a2)
+
+## sub_5E8D56 @L430818 (24 lines)
+   u8(a2) | u8(a2)
+
+## sub_5E8DB5 @L430842 (67 lines)
+   u16(a2) | u32(a2) | u32(a2) | u32(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u16(a2) | u16(a2) | u8(a2) | u8(a2) | u8(a2)
+
+## sub_5E95EC @L431159 (32 lines)
+   (no direct reads — likely delegates)
+
+## sub_5E9693 @L431191 (32 lines)
+   (no direct reads — likely delegates)
+
+## sub_5E9763 @L431239 (31 lines)
+   u16(a2) | buf(a2, &v6, 8u)
+
+## sub_5E9803 @L431270 (37 lines)
+   u16(a2) | u8(a2) | u16(a2) | u8(a2) != 0 ) | u8(a2)
+
+## sub_5E98A9 @L431307 (34 lines)
+   u16(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u32(a2)
+
+## sub_5E9BA6 @L431460 (90 lines)
+   u16(a2) | u16(a2)
+
+## sub_5E9DC0 @L431550 (51 lines)
+   u16(a2) | u32(a2) | u8(a2) | u8(a2) | u16(a2) | u8(a2) | u8(a2) == 2 ) | u32(a2)
+
+## sub_5EACED @L432339 (68 lines)
+   strA(a2, Src) | strA(a2, v16) | u32(a2)
+
+## sub_5EAE0D @L432407 (27 lines)
+   u16(a2)
+
+## sub_5EAE9D @L432434 (151 lines)
+   u16(a2) | u8(a2) | CTOR:CSlotAccessoryPacket
+
+## sub_5EB1A0 @L432585 (21 lines)
+   u16(a2) | u8(a2)
+
+## sub_5EB200 @L432606 (46 lines)
+   (no direct reads — likely delegates)
+
+## sub_5EB304 @L432652 (118 lines)
+   u8(a2)
+
+## sub_5EB4DE @L432770 (118 lines)
+   u8(a2)
+
+## sub_5EBE59 @L433303 (372 lines)
+   u8(a2) ) | u16(a2) | u32(a2) | u8(a2) | u8(a2) | u8(a2)
+
+## sub_5EC6B5 @L433675 (47 lines)
+   u16(a1) | u32(a1)
+
+## sub_5EC7C5 @L433722 (301 lines)
+   u8(a1) ) | u8(a1) | u16(a1) | u8(a1) | u8(a1)
+
+## sub_5ECE69 @L434023 (53 lines)
+   u8(v3) != 0 )
+
+## sub_5ECF54 @L434076 (53 lines)
+   u8(v3) != 0 )
+
+## sub_5EDD00 @L434637 (32 lines)
+   u16(a2) | strA(a2, Src) | u32(a2)
+
+## sub_5EDDA1 @L434669 (11 lines)
+   u16(a2) | u8(a2)
+
+## sub_5EDDCB @L434680 (33 lines)
+   u16(a1) | u32(a1) | strA(a1, Src)
+
+## sub_5EDE68 @L434713 (101 lines)
+   u16(a1) | strA(a1, Src)
+
+## sub_5EEA6F @L435318 (358 lines)
+   u16(a2) | u8(a2)
+
+## sub_5EF20B @L435676 (104 lines)
+   u16(a1)
+
+## sub_5EF40F @L435780 (115 lines)
+   u8(a2)
+
+## sub_5EF600 @L435895 (127 lines)
+   u16(a2) | u32(v2) | u32(v2) | u16(v2) | u16(v25) | u8(v25)
+
+## sub_5F0878 @L436821 (12 lines)
+   u16(a2)
+
+## sub_5F08BF @L436842 (52 lines)
+   u16(a2)
+
+## sub_5F09D7 @L436894 (67 lines)
+   u8(a2) | u32(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2) | u8(a2)
+
+## sub_6214E5 @L483185 (13 lines)
+   (no direct reads — likely delegates)
+
+## sub_62EF15 @L495458 (29 lines)
+   (no direct reads — likely delegates)
+
+## sub_630792 @L496897 (24 lines)
+   (no direct reads — likely delegates)
+
+## sub_63DD3F @L509560 (41 lines)
+   u8(a2) | strA(a2, Src) | strA(a2, v7) | u8(a2)
+
+## sub_63FA88 @L510994 (83 lines)
+   u8(a2) | u8(a2) | u8(a2) | strA(a2, v12) | u16(a2) | strA(a2, v20)
+
+## sub_63FC3C @L511077 (43 lines)
+   u8(a2) | u8(a2) | strA(a2, Src)
+
+## sub_63FCE9 @L511120 (12 lines)
+   u8(a2)
+
+## sub_63FD1D @L511132 (66 lines)
+   u8(a2) | u8(a2) | strA(a2, Src) | strA(a2, v11) | u8(a2)
+
+## sub_655106 @L530906 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_662401 @L542206 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_66249E @L542242 (6 lines)
+   (no direct reads — likely delegates)
+
+## sub_676292 @L559988 (19 lines)
+   (no direct reads — likely delegates)
+
+======== LOBBY HANDLER READ SEQUENCES (PROTOCOL.md §13.7/§13.8) ========
+
+## CLobbyStage::sub_4EC5C2 chain: lobby → CChatStage::sub_4D27EA → CStage::sub_4E1393 (id re-read from cursor 0 each level)
+
+  7   sub_4E75E8   @L205560  u8 ok; ok → u8 channel, u32 ip, u32 port, u16 key  [channel-connect; client then sends C→S 6: u8 count + count×{str,u32}]
+  15  sub_4E7D9E   @L205954  (no reads) — kick: msgbox → close socket → PostQuitMessage
+  24  sub_4EA384   @L207743  u16, u32, str, [u8 if sub_621479()], str, [u8]  [ReceiveInvite/RoomDestroyed/ReceiveInviteExchange]
+  28  sub_4EC102   @L209090  u8 count; ×: u8 kind — kind0: str,str,u16,u16×8 (CEventNoticeDlg); kind1: str,u8,u8 (CRecommendMapDlg)
+  31  sub_4E7C49   @L205894  u8 mode — 1: practice dlg; 3: PC-room dlg; else → CStage::sub_4DD50A (u8 0 + str → msgbox)
+  64  CStage::sub_4BF108 @L169945  count×{u32, 16×u8} until stream end; + lobby tail: CUserMap UI refresh loop
+  70  sub_4E3246   @L201942  (no reads) — close UI + session state=0
+  82  sub_4E52D1   @L203738  u8 code (0=success → obj lobby+10196 vt+16; Normal sub_4F2EA6 reads u16 slot, u32 sessionId, u8, u8, u8 → stage 12) — create-room result codes 1..11 (SameRoomExist…TournamentAlreadyStarted)
+  83  sub_4E5BAD   @L204199  u8 code (0=success → obj vt+24 + sub_4E3FD9; Normal = u8 + u16 slot + u8 + u8 → stage 12) — join result 1..8 (WrongPassword…InvalidLevel)
+  84  sub_4E62D9   @L204560  u8 code; 0 → u16 slot, u32(discarded), u8, u8, then strategy vt+20 ONLY if slot lookup ok (else no transition) — quick-join (2=CantFindEmptyRoom, 3..8 join errors)
+  85  sub_4E37F7 → sub_4E3583 @L202179  u16 slot + {u32 sessionId, str name, u8,u8,u8, u16, u8,u8,u8, u8, u32, u8}  [slot full update]
+       wrapper VT+372: u16 idx → sub_4E352E bounds check → fill → VT+392(this,1) refresh.
+       join builder L205152 reads the slot: requires +8 valid, roomNo=+11(byte44),
+       sessionId=+17(byte68), password dialog iff +18(byte72)!=0 → +18 = has-password flag.
+  86  sub_4E51B3   @L203674  u8 code — 0 → "NotValidRoomInfo" box; ≠0 → strategy vt+28 (Normal sub_4F319F): 8×{u8 present, [present → u8, str, u16, u8, u8]} + u32 → CRoomDetailInfoDialog
+  87  sub_4E3830 → sub_4E368A @L202218  u16 slot + {u32 sessionId, str name, u8(+18), u8(+21), u8(+33), u8(+36), u8(+39), u8(+24), u32(+45), u8(+42)}  [6 u8s between str and u32; +27:=0, +30:=255 written locally, not read]
+  88  sub_4E5298 → sub_4E4C7C @L203412  u16 slot, u32 must==sessionId, u16 mask + per-bit fields (wire order b0,b1,b2,b3,b4,b6,b5,b7,b8)
+  89  sub_4E3FA0 → sub_4E3B2F @L202467  u16 slot, u32 must==sessionId → valid=0  [slot clear]
+  90  sub_4E693D   @L204902  u8 code — 0 → strategy vt+52 (Normal sub_4F2C80: u16 slot, u32 sessionId → stage 18; other strategies = no-op) — create-variant (UserRejectCreateSession/DontHaveTMItemCreate/CantCreateRoom/NoEmptySlot)
+  196 lobby tail   (no reads) — session-name display refresh
+  208 lobby tail   (no reads) — guild-join result per session status: 3 UserBannedGuild, 4 GuildJoinSuccess2, 5 GuildWaitEndFail, 6 GuildReq7dayExpired, 98 GuildAcceptedButLimitOver
+  239 sub_4EA2BC   @L207710  (no reads) — session-state UI action; calls sub_4F3409 → client sends C→S 75 (server-triggered room create)
+  241 sub_4EAF19   @L208343  str + u32×7 — GradeNotice_InformGradeUp/Down + InformLadderRank
+  261 sub_4E2BDF → sub_577CA3 @L340110  u8 ok — shop-server connect (0 → CannotConnectToShopServer + VT+252(this,0))
+  289 sub_4EA99E   @L208046  str, u32 count, count×u32 — UMItemExpired1/2
+  290 sub_4EAC8B   @L208212  str, u32 count, count×{u32,u32} — UMItemSold1
+  299 sub_4E3128   @L201858  (no reads; flag30 inline tail) — internal slot-state reset
+  366 sub_4E3305   @L201988  (no reads) — session+1516 = 1
+  373 sub_4E789C   @L205699  u8 mode; mode1 → u8 channel, u32 ip, u32 port, u16 key — channel (re)connect
+
+## C→S room ops (PROTOCOL.md §13.8/§13.10)
+  75  per-strategy senders → S→C 82/90: Normal sub_4F3409 L214717 (from CNormalLobbyStrategy::sub_4F3967 vt+12 AND id239) = str, str, u8 a4, u8 count, count×u8, u8 a5, u32(=1); Ladder sub_4F165D L213277 = str,str,u8,u8,u8(12),u8,u32; Mission sub_4F22C1 L213894 = str,str,u8,u8,u8(12),u8,u8 0,u32 0; Tournament sub_4F3F60 L215293 = str,str,u8 1,u8,u8(12),u8,u32 0; Exchange sub_4F0D01 L212812 = u8,str,str,u8,u8(12),u8,u8 (else L212834: u8 0,str,u8,u8(12),u8); square sub_5EE727 L435194 = Normal-shaped
+  slot vector (lobby+6760): resized in enter L212093-96 to 560 (1049 if ladder mode sub_62136D); loop L212103 sets roomNo(byte+44)=i, valid=0, sessionId=0 for all i
+  76  send sites L205152 (sub_4E6C69: u16 slot+44, u32 slot+68, [u8], str password, u8 count, per-session bytes), L208003 (inside S→C 24 invite handler) — join → S→C 83/84
+  77  send site L206464 (sub_4E86E4: u8 count, count×u8, u8 mode) — confirm/reconnect session

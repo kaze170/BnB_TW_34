@@ -1,0 +1,260 @@
+
+######## CStage::sub_4E1393 @0x4e1393
+  9 -> sub_4DAA8D
+  10 -> sub_65D2A1
+  12 -> sub_65D0EF
+  14 -> VT+200
+  16 -> sub_4DD3B1
+  18 -> sub_62EF15
+  19 -> VT+220
+  31 -> VT+224
+  48 -> sub_4BF108
+  53 -> (no-op return, case '5')
+  58 -> sub_6631B1
+  61 -> sub_4DB638
+  64 -> sub_4DB638 (goto LABEL_35)
+  65 -> sub_4DB594
+  66 -> sub_4DB677
+  69 -> sub_4C50F2
+  72 -> sub_4C5051
+  78 -> sub_4DB48D
+  79 -> sub_4DB449
+  81 -> sub_4DB987
+  91 -> sub_4DB9A9
+  100 -> sub_4DBE0A
+  124 -> sub_4DCE4B
+  125 -> sub_4DB54F
+  188 -> VT+304
+  189 -> sub_4DB3E7
+  191 -> sub_4DBE57
+  192 -> sub_4BBE30
+  196 -> sub_4DB622
+  198 -> sub_4DB62D
+  201 -> sub_4DB5DB
+  204 -> sub_4DB643
+  206 -> sub_50BED9
+  207 -> sub_5515D9
+  208 -> sub_4DEF00
+  211 -> sub_4DB8F5
+  213 -> VT+236
+  224 -> sub_4DB992
+  232 -> VT+244
+  235 -> sub_4DBDE4
+  237 -> sub_4DC567
+  240 -> sub_4C5168
+  248 -> sub_4DBE62
+  250 -> sub_63FA88
+  251 -> sub_63DD3F
+  252 -> sub_63FD1D
+  253 -> sub_63FC3C
+  254 -> sub_63FCE9
+  256 -> sub_4DB778
+  260 -> VT+324 (reads u8)
+  263 -> sub_618615
+  267 -> sub_4DBF1D
+  268 -> sub_4DD5B0
+  269 -> sub_4DAAA7
+  280 -> sub_4DE88D
+  298 -> sub_4DFC86
+  306 -> sub_5B78E7 (if dword_8D8EB4)
+  311 -> sub_4E0571
+  317 -> sub_4DBF28
+  318 -> sub_4DC913
+  319 -> sub_4E11B6
+  320 -> sub_4DC9E8
+  322 -> sub_720A80
+  362 -> inline: reads str, msgbox sub_47B181
+  363 -> sub_4DBFD2
+  364 -> sub_4DF80E
+  365 -> sub_4DC058
+  366 -> sub_4DC046
+  367 -> sub_4DC06A
+  374 -> VT+216
+  381 -> sub_630792
+  -- broadcast fall-through listeners:
+     sub_66CD65 (if dword_8D2768)
+     sub_59A573 (if dword_8D89E8)
+     sub_59407A (if dword_8D89EC)
+     sub_4781F (if dword_8D29F8) -> sub_47816F
+     sub_646DB8 (if flag17 & dword_8D8EB0)
+  -- still unresolved: 1
+     L199889 sub_4E1393 conds=[]
+
+######## CGameStage::sub_524A9A @0x524a9a
+  16 -> (no-op return)
+  20 -> sub_521D89
+  22 -> sub_521F98
+  105 -> sub_517851
+  117 -> VT+384
+  122 -> sub_51FA39
+  127 -> sub_676292
+  137 -> sub_51EE2C
+  138 -> sub_51686F
+  139 -> sub_51791E
+  140 -> sub_5186CA
+  141 -> sub_518882
+  142 -> sub_519BF3
+  143 -> sub_5188E5
+  144 -> sub_519D37
+  145 -> sub_518971
+  147 -> sub_51F086
+  148 -> sub_5177BC
+  149 -> sub_5198E5
+  151 -> VT+388
+  152 -> sub_518A17
+  154 -> sub_51EED5
+  156 -> sub_518501 or sub_51F7AE (cond sub_6214E5)   # return from game stage: sub_62F96A(11) [or 20]; empty body — candidate response to C→S 77 (PROTOCOL §13.8)
+  157 -> sub_517974
+  159 -> sub_51A021
+  160 -> sub_51A12A
+  161 -> sub_5238EB
+  167 -> sub_51AB23
+  168 -> sub_517E86
+  169 -> sub_520917
+  170 -> sub_51AA63
+  171 -> sub_5209CD
+  172 -> sub_52463F
+  173 -> sub_51788F
+  174 -> sub_519A3A
+  176 -> sub_51ACB4
+  177 -> sub_516BF6
+  183 -> sub_517F13
+  184 -> sub_51BC2E
+  185 -> sub_5167AB
+  187 -> sub_51D9E4
+  193 -> sub_51D45C
+  194 -> sub_52217C
+  270 -> sub_518045
+  275 -> sub_51C37A
+  276 -> sub_520F79
+  277 -> sub_51ADB1
+  278 -> sub_523AB4
+  369 -> sub_52110A
+  371 -> sub_51C680
+  -- still unresolved: 1
+     L258126 sub_524A9A conds=[]
+
+######## CSquareStage::sub_5F0B15 @0x5f0b15
+  12 -> sub_5E9BA6
+  20 -> sub_5EF40F
+  69 -> sub_5E9693
+  72 -> sub_5E95EC
+  82 -> sub_5EBE59
+  83 -> sub_5EC7C5
+  208 -> sub_5E897C
+  261 -> sub_5E87A8
+  327 -> sub_5EACED
+  328 -> sub_5F08BF
+  330 -> sub_5F0878
+  331 -> sub_5EAE0D
+  332 -> sub_5E9763
+  333 -> sub_5E9803
+  334 -> sub_5EB1A0
+  335 -> sub_5EAE9D
+  336 -> sub_5EDD00
+  337 -> sub_5EDDA1
+  338 -> sub_5EDDCB
+  339 -> sub_5E8705
+  340 -> sub_5E8DB5
+  341 -> sub_5E98A9
+  342 -> sub_5F09D7
+  343 -> sub_5E9DC0
+  344 -> sub_5EB304
+  345 -> sub_5EB4DE
+  346 -> sub_5E87C8
+  347 -> sub_5E8B8B
+  348 -> sub_5EF600
+  349 -> sub_5EDE68
+  350 -> sub_5EF20B
+  351 -> sub_5EEA6F
+  352 -> sub_5EC6B5
+  354 -> sub_5EB200
+  355 -> sub_5E8772
+  374 -> VT+216
+  375 -> sub_5ECE69
+  376 -> sub_5ECF54
+  377 -> sub_5E8838
+  378 -> sub_5E8855
+  379 -> sub_5E8D56
+  380 -> sub_5E88AB
+  -- still unresolved: 1
+     L436963 sub_5F0B15 conds=[]
+
+######## sub_5BE9D6 @0x5be9d6
+  294 -> sub_5B735C
+  295 -> sub_5BDDF3
+  297 -> sub_5BBBC3
+  299 -> sub_5BC339
+  300 -> sub_5BBBB8
+  301 -> sub_5BBC12
+  302 -> sub_5B5A54
+  303 -> sub_5B5A5F
+  305 -> sub_5BE8B7
+  309 -> sub_5BC7C1
+  312 -> sub_5BD11B
+  314 -> sub_5AF54A
+  316 -> sub_662401
+  -- still unresolved: 1
+     L397050 sub_5BE9D6 conds=[]
+
+######## CSessionStage::sub_4D9538 @0x4d9538
+  7 -> sub_4D9281
+  20 -> sub_4D91B3
+  103 -> VT+364
+  104 -> VT+372
+  135 -> sub_4D921F
+  190 -> sub_4D9264
+  -- still unresolved: 1
+     L192693 sub_4D9538 conds=[]
+
+######## CLobbyStage::sub_4EC5C2 @0x4ec5c2
+  15 -> sub_4E7D9E
+  24 -> sub_4EA384
+  28 -> sub_4EC102
+  31 -> VT+224
+  64 -> second-switch action: reset slot loop via sub_4C475F
+  70 -> sub_4E3246
+  82 -> sub_4E52D1
+  83 -> sub_4E5BAD
+  84 -> sub_4E62D9
+  85 -> VT+372
+  86 -> sub_4E51B3
+  87 -> VT+376
+  88 -> VT+380
+  89 -> sub_4E3FA0
+  90 -> sub_4E693D
+  196 -> second-switch action: sub_66249E loop
+  208 -> second-switch action (flag64 gate)
+  239 -> sub_4EA2BC
+  241 -> sub_4EAF19
+  261 -> sub_4E2BDF
+  289 -> sub_4EA99E
+  290 -> sub_4EAC8B
+  299 -> inline (flag30 gate): sub_4E3128
+  366 -> sub_4E3305
+  373 -> sub_4E789C
+  -- still unresolved: 4
+     L209304 sub_4EC5C2 conds=[]
+     L209523 sub_62A825 conds=[]
+     L209734 sub_62B518 conds=[]
+     L209735 sub_438C73 conds=[]
+
+######## CExchangeStage::sub_5C80FF @0x5c80ff
+  20 -> sub_4D91B3
+  33 -> sub_5C441C
+  103 -> VT+364
+  104 -> VT+372
+  105 -> VT+388
+  107 -> sub_4DA5AB
+  108 -> VT+376
+  116 -> sub_5C3D77
+  117 -> sub_5C3072
+  118 -> sub_5C646C
+  128 -> sub_5C80D9
+  129 -> sub_5C6916
+  130 -> sub_5C2D9C
+  131 -> sub_5C3E04
+  132 -> sub_5C4352
+  -- still unresolved: 2
+     L404096 sub_5C80FF conds=[]
+     L404216 sub_4D9538 conds=[]

@@ -1,0 +1,154 @@
+/**
+ * Server configuration — environment variables with defaults (PROTOCOL.md §10/§11).
+ *
+ *   HOST                bind address                      (default 0.0.0.0)
+ *   PORT                TCP port                           (default 3838 — original list port)
+ *   CHANNEL             greeting channel                   (default 34 = TW config bit8; 31 if bit64)
+ *   KEY                 greeting key u32                   (default 0 → key8 = 0)
+ *   ROW                 S-box row 0..15                    (default 0)
+ *   NAME                greeting server-name string        (default "")
+ *   SEND_ID67           auto | true | false                (default auto: infer from id0 N; N=5 → false)
+ *   SERVER_LIST         noop | self                        (default noop)
+ *                        noop  → id1/id67 flag=0 (client keeps its local .ssd cache)
+ *                        self  → id1 carries a multisvr.ssd payload advertising this server
+ *   POST_LOGIN          none | id13 | id381                (default none — see PROTOCOL.md §12.4)
+ *                        none   → nothing after id51 (client stays on the CLoginStage screen)
+ *                        id13   → push S→C 13 (empty): client → lobby(11)/square(20) per its config
+ *                        id381  → push S→C 381 (empty): client → lobby(11) and replies C→S 389 [u32]
+ *   POST_LOBBY          none | id73                        (default none — see PROTOCOL.md §13.2)
+ *                        none   → C→S 297 (lobby hello) is only logged
+ *                        id73   → answer 297 with S→C 73 PUserInfoResult [u32 present=0]
+ *   ROOM_JOIN           none | success | fail              (default none — see PROTOCOL.md §13.9)
+ *                        none     → C→S 76 (join room) is only logged
+ *                        success  → answer 76 with S→C 83 [u8 0, u16 slot=0, u8 0, u8 0] → client → stage 12
+ *                        fail     → answer 76 with S→C 83 [u8 2] (CantJoinRoom), client stays in lobby
+ *   ROOM_CREATE         none | success | fail              (default none — see PROTOCOL.md §13.10)
+ *                        none     → C→S 75 (create room, Normal layout) is only logged (raw)
+ *                        success  → answer 75 with S→C 82 [u16 0, u32 sessionId, u8 0, u8 0, u8 0] → client → stage 12
+ *                        fail     → answer 75 with S→C 82 [u8 2] (NoEmptySlot), client stays in lobby
+ *   ROOM_LIST           none | single | multi              (default none — see PROTOCOL.md §13.7)
+ *                        none   → no room-list pushes
+ *                        single → after each lobby entry (C→S 11) push one S→C 85 filling
+ *                                 slot 0: [u16 0, u32 sessionId, str ROOM_NAME, 10×zero fields]
+ *                                 (valid flag is set client-side by the fill handler)
+ *                        multi  → same trigger, three S→C 85 pushes: slots 0..2,
+ *                                 sessionIds 1..3, names `${ROOM_NAME} ${i}`
+ *   ROOM_NAME           room-name base for ROOM_LIST pushes (default "Room")
+ *                        single uses it verbatim; multi appends ` 0`/` 1`/` 2`
+ *   ROOM_LEAVE          none | id156                      (default none — see PROTOCOL.md §13.8)
+ *                        none   → C→S 77 (leave room) is only logged; clientStage stays as-is
+ *                        id156  → answer 77 with S→C 156 [empty] → client returns to lobby
+ *                                 (CGameStage table → sub_518501 → sub_62F96A(11); pairing
+ *                                  with 77 is inferred, §13.8) → tracker sets stage 11
+ *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
+ *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
+ *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
+ *   LOG_LEVEL           debug | info | warn | error        (default info)
+ */
+
+export type SendId67 = "auto" | boolean;
+export type ServerListMode = "noop" | "self";
+export type PostLoginPush = "none" | "id13" | "id381";
+export type PostLobbyPush = "none" | "id73";
+export type RoomJoinMode = "none" | "success" | "fail";
+export type RoomCreateMode = "none" | "success" | "fail";
+export type RoomListMode = "none" | "single" | "multi";
+export type RoomLeaveMode = "none" | "id156";
+
+export interface ServerConfig {
+  host: string;
+  port: number;
+  channel: number;
+  key: number;
+  row: number;
+  name: string;
+  sendId67: SendId67;
+  serverList: ServerListMode;
+  postLogin: PostLoginPush;
+  postLobby: PostLobbyPush;
+  roomJoin: RoomJoinMode;
+  roomCreate: RoomCreateMode;
+  roomList: RoomListMode;
+  roomName: string;
+  roomLeave: RoomLeaveMode;
+  id0TimeoutMs: number;
+  advertisedHost: string;
+  dbPath: string;
+  logLevel: "debug" | "info" | "warn" | "error";
+}
+
+function envStr(name: string, def: string): string {
+  const v = process.env[name];
+  return v === undefined || v === "" ? def : v;
+}
+
+function envInt(name: string, def: number): number {
+  const v = process.env[name];
+  if (v === undefined || v === "") return def;
+  const n = Number(v);
+  if (!Number.isInteger(n)) throw new Error(`env ${name} must be an integer, got ${v}`);
+  return n;
+}
+
+function parseSendId67(v: string): SendId67 {
+  if (v === "auto") return "auto";
+  if (v === "true" || v === "1") return true;
+  if (v === "false" || v === "0") return false;
+  throw new Error(`SEND_ID67 must be auto|true|false, got ${v}`);
+}
+
+export function loadConfig(): ServerConfig {
+  const row = envInt("ROW", 0);
+  if (row < 0 || row > 15) throw new Error("ROW must be 0..15");
+  const serverList = envStr("SERVER_LIST", "noop");
+  if (serverList !== "noop" && serverList !== "self") throw new Error("SERVER_LIST must be noop|self");
+  const postLogin = envStr("POST_LOGIN", "none");
+  if (postLogin !== "none" && postLogin !== "id13" && postLogin !== "id381") {
+    throw new Error("POST_LOGIN must be none|id13|id381");
+  }
+  const postLobby = envStr("POST_LOBBY", "none");
+  if (postLobby !== "none" && postLobby !== "id73") {
+    throw new Error("POST_LOBBY must be none|id73");
+  }
+  const roomJoin = envStr("ROOM_JOIN", "none");
+  if (roomJoin !== "none" && roomJoin !== "success" && roomJoin !== "fail") {
+    throw new Error("ROOM_JOIN must be none|success|fail");
+  }
+  const roomCreate = envStr("ROOM_CREATE", "none");
+  if (roomCreate !== "none" && roomCreate !== "success" && roomCreate !== "fail") {
+    throw new Error("ROOM_CREATE must be none|success|fail");
+  }
+  const roomList = envStr("ROOM_LIST", "none");
+  if (roomList !== "none" && roomList !== "single" && roomList !== "multi") {
+    throw new Error("ROOM_LIST must be none|single|multi");
+  }
+  const roomLeave = envStr("ROOM_LEAVE", "none");
+  if (roomLeave !== "none" && roomLeave !== "id156") {
+    throw new Error("ROOM_LEAVE must be none|id156");
+  }
+  const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
+  if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
+  const logLevel = envStr("LOG_LEVEL", "info");
+  if (!["debug", "info", "warn", "error"].includes(logLevel)) throw new Error("bad LOG_LEVEL");
+  return {
+    host: envStr("HOST", "0.0.0.0"),
+    port: envInt("PORT", 3838),
+    channel: envInt("CHANNEL", 34),
+    key: envInt("KEY", 0) >>> 0,
+    row,
+    name: envStr("NAME", ""),
+    sendId67: parseSendId67(envStr("SEND_ID67", "auto")),
+    serverList: serverList as ServerListMode,
+    postLogin: postLogin as PostLoginPush,
+    postLobby: postLobby as PostLobbyPush,
+    roomJoin: roomJoin as RoomJoinMode,
+    roomCreate: roomCreate as RoomCreateMode,
+    roomList: roomList as RoomListMode,
+    roomName: envStr("ROOM_NAME", "Room"),
+    roomLeave: roomLeave as RoomLeaveMode,
+    id0TimeoutMs,
+    advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
+    dbPath: envStr("DB_PATH", "data/bnb.sqlite"),
+    logLevel: logLevel as ServerConfig["logLevel"],
+  };
+}

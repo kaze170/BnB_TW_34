@@ -1,0 +1,47 @@
+/**
+ * Entry point — `bun src/index.ts` (see package.json scripts).
+ *
+ * Handshake implemented here is byte-exact against CA.exe (PROTOCOL.md §2, §6, §7).
+ */
+
+import { loadConfig } from "./config.ts";
+import { Store } from "./db.ts";
+import { Dispatcher, registerLobbyHandlers, registerPostLoginHandlers } from "./dispatch.ts";
+import { startServer } from "./net/server.ts";
+import { makeLogger } from "./log.ts";
+
+const cfg = loadConfig();
+const log = makeLogger(cfg.logLevel);
+const store = new Store(cfg.dbPath);
+const dispatcher = new Dispatcher();
+
+// Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
+// and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
+registerPostLoginHandlers(dispatcher);
+registerLobbyHandlers(dispatcher, {
+  postLobby: cfg.postLobby,
+  roomJoin: cfg.roomJoin,
+  roomCreate: cfg.roomCreate,
+  roomList: cfg.roomList,
+  roomName: cfg.roomName,
+  roomLeave: cfg.roomLeave,
+});
+// Further game-stage handlers get registered here as the protocol is mapped
+// (see notes_dispatch_tables.txt / notes_cs_sequences.txt).
+
+const running = startServer(cfg, store, dispatcher, log);
+log.info(
+  `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
+    `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +
+    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
+);
+if (dispatcher.size > 0) log.info(`registered game handlers: ${dispatcher.describe().join(", ")}`);
+
+function shutdown(): void {
+  log.info("shutting down");
+  running.close();
+  store.close();
+  process.exit(0);
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

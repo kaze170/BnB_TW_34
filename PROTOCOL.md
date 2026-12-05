@@ -1,0 +1,684 @@
+# BnB TW (`CA.exe`) Network Protocol — Reverse-Engineering Findings
+
+Source of truth: Hex-Rays decompile `CA.exe.c` (binary `CA.exe`, MSVC, image base `0x400000`).
+Companion artifacts in this repo:
+
+| File | Contents |
+|---|---|
+| `notes_dispatch_tables.txt` | Authoritative S→C id→handler tables for all 7 dispatchers (incl. manual entries, broadcast listeners) |
+| `notes_cs_sequences.txt` | 208 C→S ids with compact writer sequences (parse with `notes_send_sites.txt`) |
+| `notes_handler_reads.txt` | 129 S→C handler read-call sequences (section `HANDLER READ SEQUENCES`; the dispatcher tables at the top of that file are superseded by `notes_dispatch_tables.txt`) |
+| `notes_send_sites.txt` | 385 raw C→S send sites |
+
+Everything below is verified against exact decompile line numbers unless marked *inferred*.
+
+---
+
+## 1. Binary facts
+
+- PE sections (RVA == file offset for `.rdata`/`.data`):
+  - `.text` VA `0x401000`, `.rdata` VA `0x3f4000` (raw `0x3f4000`, size `0xc7000`), `.data` VA `0x4bb000` (raw `0x4bb000`, raw size `0x17000`, virtual size `0xbc4c0` → above RVA `0x4d2000` is zero-init BSS).
+- **S-box tables** (accessors `sub_725560`/`sub_725580`, L714199/L714205):
+  - encode base VA `0x8CE480` → file `0x4CE480`
+  - decode base VA `0x8CF480` → file `0x4CF480` ( = encode base + 0x1000 = encode row 16 )
+  - **The tables support only keys 0…15**: file `0x4CE480…0x4D0480` (8192 bytes) = 32 rows × 256. Rows 0–15 = encode permutations; rows 16–31 = decode = *inverse permutations* of rows 0–15 (verified: `dec[r][enc[r][x]] == x` for all r<16, x<255). File `0x4D0480+` is RTTI data (`?AVCPacketHeaderConverter…`), not table — key ≥16 reads garbage. No runtime initialization (read-only references).
+  - Row 0 encode starts `00 01 29 23 be 84 e1 6c d6 ae 52 90 49 f1 bb e9 …`; row 0 decode starts `00 01 55 27 9f 90 1d 92 …`.
+- **CRC tables are built at runtime** (no raw dump possible): see §4.3.
+- Client packet limits: recv/parse buffer `0x1FFFE` max frame length (error 5 in `sub_7250D0` → error frame, error 13 = recv overflow → disconnect); send buffer grows ×2, max 2 doublings (`sub_7252F0`).
+
+---
+
+## 2. Connection lifecycle
+
+```
+client                                          server
+  |  TCP connect (host/port from client config / server list)  |
+  |----------------------------------------------------------->|
+  |  greeting (connect frame, degree 0)      <-- server sends immediately, <10 s
+  |<-----------------------------------------------------------|
+  |  id0  (d2, N×u32, N∈{4,5,6})            <-- first C→S frame
+  |----------------------------------------------------------->|
+  |  192 (d3), 2 (d3)  [+67 (d3) iff client flag37]  [1 (d3)] 51 (d3)
+  |<-----------------------------------------------------------|
+  |  ... normal traffic (S→C d3, C→S d2), dispatch per stage ...
+```
+
+- Client socket creation `sub_661453` (L541411): ctor, `vtable+36 → sub_724EB0(102,192,231)` (byte40=102 recv-const, byte44=192 send-const, byte48=231 xor-const), `vtable+40 → sub_724ED0(40,40,3,3)` (byte52=40 recvSeed, byte56=40 sendSeed, byte60/64=3 step), degree=0, key=0, keyset(byte120)=0, then `connect()`.
+- Greeting wait `sub_660F73(10000,100)` → **10 s timeout**, 100 ms poll; login packet waits `sub_660FCB(10000,100)` → 10 s per expected packet.
+- After greeting: `WSAAsyncSelect(...,33)`, then login caller `sub_626F1D`.
+- Client send rate-limit `sub_661042` = 200 ms between sends (client-side only).
+
+---
+
+## 3. TCP frame formats
+
+Notation: `P` = payload length, `T` = total frame length on the wire. Byte 1 of every normal frame is **never read by the client** (write 0).
+
+### 3.1 Connect-phase frames (greeting) — degree 0
+
+```
+[0]      stamp byte B           (free choice, see §4.1)
+[1..2]   BE16 P                 (plain — NOT masked)
+[3 .. T-1] payload, T = P + 3
+```
+
+Only `payload[0]` (the connect-type byte) is S-boxed (§4.5); the rest is plain. No CRC. Length parse: `sub_7219D0`/`sub_722560` case 0 → `BE16@1 + 3`.
+
+### 3.2 Normal frames
+
+**Client → server (C→S) = degree 2**, `T = P + 5` (`sub_721230` case 2u, L710607):
+
+```
+[0]      stamp byte = (key8 + 231) ^ (192 + sendSeed)     (client-side formula)
+[1]      unused / garbage (client never writes it)
+[2..3]   BE16 P  ^ 0xA569
+[4 .. T-2]   XOR-cipher(payload, seed)          P bytes   (§4.2)
+[T-1]    CRC8(payload, init = seed & 0xFF)                 (§4.3)
+```
+
+**Server → client (S→C) = degree 3**, `T = P + 7` (case 3u, L710613):
+
+```
+[0]      stamp byte = (key8 + 231) ^ (102 + sendSeed)      (what the client verifies)
+[1]      unused (write 0)
+[2..5]   BE32 P  ^ 0x96CA5395
+[6 .. T-2]  XOR-cipher(payload, seed)           P bytes
+[T-1]    CRC8(payload, init = seed & 0xFF)
+```
+
+The cipher/CRC `seed` is the *sender's current seed for that direction* (§4.1). CRC8 covers the **plaintext** payload (computed before/aside encryption, `sub_721230`: CRC from `*(this+3)` payload buffer).
+
+### 3.3 Degree usage — resolved
+
+- **Send degree is hardcoded 2** for every TCP send ctor: `CSendPacket::possible_ctor_or_dtor_1(v, id, 2u)` (e.g. L408246), `CSendPacketBase::possible_ctor_or_dtor_2(this, id, 2u)` (L449576), `sub_721200(this, id, 2u)` (L449595/449601; UDP passes 0 at L449636). The degree-3 send ctor `sub_7213B0` is only called from connect-send paths (server-side greeting equivalent) — *not used by the client on TCP*.
+- **Recv degree** is the socket's `byte32`, set to 3 by the greeting (`vtable+28 → sub_724E70(3)` inside `sub_66163D`: short form L541562, extended form L541542). All normal S→C parsing (length at offset 2 as BE32) uses it.
+- Therefore: d1 (BE16 length + CRC32) frames are **unused on TCP**; d0/d1 send ctors exist but the client never sends them. Server must parse **d2** in and emit **d3** out; the greeting is **d0**.
+- (Earlier open question “ctor degree vs socket degree” resolved: packet `+7` (degree) controls *field masking* on both serialize and decode; socket `+8` is stamped into each recv packet by `sub_720EF0`/`sub_720CA0` and controls *frame length parse*.)
+
+---
+
+## 4. Crypto
+
+### 4.1 Frame stamps & seeds
+
+Client socket byte map (from `sub_724EB0`/`sub_724ED0`, dword→byte = +10/11/12/13 ⇒ +40/44/48/52):
+
+| offset | value | role |
+|---|---|---|
+| byte36 (`keyset` dword low) | key8 = key & 0xFF | XOR of stamp |
+| byte40 | 102 | recv-stamp constant |
+| byte44 | 192 | send-stamp constant |
+| byte48 | 231 | xor-const |
+| byte52 | recvSeed (init 40) | cipher/CRC seed on recv, recv-stamp |
+| byte56 | sendSeed (init 40) | cipher/CRC seed on send, send-stamp |
+| byte60/64 | 3 / 3 | seed step |
+| byte120 | 0→1 after greeting | keyset flag |
+
+Client formulas (verified: `sub_724F30` L713856, `sub_724FA0` L713882):
+
+- client SEND stamp (`sub_724FA0`, byte64≠0): `b0 = (key8 + 231) ^ (192 + sendSeed)`
+- client RECV expect (`sub_724F30`):
+  - byte120 ≠ 0 (normal frames): `b0 == (key8 + 231) ^ (102 + recvSeed)` else `key8 = (u8)((b0 ^ (102 + recvSeed)) - 231)` (re-derive, XOR-decrypts frame with new key — desync)
+  - byte120 == 0 (greeting): **no verify** — `b0` is only used to derive `key8` (§6).
+- Seeds: **+3 after every frame**, recv and send independently (`sub_7250D0` L714006 normal recv / `sub_7251E0` L714046 connect recv, `sub_7253C0` L714138 send). Greeting consumes one **recv** increment (40→43).
+
+**Server (mirror) rules** — verified against the client's behavior:
+
+| direction | verify (server checks C→S) | stamp (server writes S→C) |
+|---|---|---|
+| formula | `(key8 + 231) ^ (192 + recvSeed)` | `(key8 + 231) ^ (102 + sendSeed)` |
+| seed start | 40 (id0) | 40, greeting send consumes → **43** for first normal frame |
+| sequence | 40, 43, 46, 49, … | 43, 46, 49, … |
+
+i.e. the server's recv-const is **192** (client's send-const) and stamp-const is **102** (client's recv-const) — the constants are crossed, not copied.
+
+Concrete seed schedule (key8 = greeting key low byte):
+
+- C→S frame m (0-based): seed `40+3m`, stamp `(key8+231)^(192+40+3m)` — id0 → `(key8+231)^232`.
+- S→C frame m: seed `43+3m`, stamp `(key8+231)^(102+43+3m)` — 192→m=0 → `(key8+231)^145`, 2→m=1, [67→m=2], 1→m=3, 51→m=4 (shift by one when 67 absent).
+
+### 4.2 XOR payload cipher (`sub_720F10` write / `sub_720FB0` read)
+
+All dwords little-endian in memory, arithmetic mod 2²⁵⁶, `STEP = 0x63CAACE3` (=1674226915), `K0 = seed ^ 0x53351D9C`.
+
+```
+encrypt(plain, seed):
+  n = len >> 2 ; tail = len & 3
+  k = K0
+  if n > 0:
+    out[0] = k ^ in[0]
+    for i = 1 .. n-1:
+      k = (k - STEP) mod 2^32
+      out[i] = k ^ in[i] ^ in[i-1]
+    tailBase = in[n-1]                # plaintext last full dword
+  else:
+    tailBase = K0
+  for j = 0 .. tail-1:
+    out[n*4+j] = in[n*4+j] ^ ((tailBase >>> 8j) & 0xFF)
+
+decrypt: mirror — out[0] = k ^ in[0]; out[i] = k ^ out[i-1] ^ in[i];
+         tailBase = out[n-1] (decrypted), else K0.
+```
+
+(Verified round-trip for lengths 0…257 and seeds 40/43/46/1000.)
+
+### 4.3 CRC32 / CRC8
+
+Client builds tables at runtime (`sub_6F2360` L669856 → table `dword_967CB0`, `sub_6F2400` L669911 computes; `sub_6F24F0` L669982 → `byte_967BB0`, `sub_6F2590` L670035 computes; lazy-init flags `byte_9680B0`/`byte_9680B1`). Both builders were emulated and **match the standard tables exactly**:
+
+- **CRC32** (d1 only — unused on TCP): MSB-first, poly `0x04C11DB7`, init = seed (u32), no final xor:
+  `crc = table[byte ^ (crc >>> 24)] ^ (crc << 8)`.
+- **CRC8** (d2/d3 trailer): MSB-first, poly `0x07`, init = `seed & 0xFF`, no final xor:
+  `crc = table[crc ^ byte]` over the **plaintext** payload.
+  (Builder uses 9-bit `0x107` doublings — equivalent to the standard `0x07` table; verified 256/256.)
+
+### 4.4 Field masks (degree 1–3 readers/writers)
+
+| type | write (deg1–3) | read (deg1–3) | plain (deg0) |
+|---|---|---|---|
+| u8 | `b ^ 0x5A` (`sub_6F2830`) | `b ^ 0x5A` (`sub_6F29C0`) | as-is |
+| u16 | BE `^ 0xA569` (`sub_6F2840`) | `sub_6F29D0` | BE (`sub_6F2620`/`sub_6F2720`) |
+| u32 | BE `^ 0x96CA5395` (`sub_6F2860`) | `sub_6F29F0` | BE (`sub_6F2630`/`sub_6F2730`) |
+| u64 | low dword `^ 0x71B18589` (`sub_6F2890`) | `sub_6F2A20` | — |
+
+**Chunk mask** (all string/buffer/stream *data*), write `sub_6F2900` / read `sub_6F2AB0`: greedy from the front — 4-byte LE dwords read, `^0x96CA5395`, written big-endian; then remaining 2 bytes as BE u16 `^0xA569`; then final 1 byte `^0x5A`. (Inverses `sub_6F2830/840/860` and reads `sub_6F29C0/9D0/9F0` are the per-type masks above.)
+
+**Packet ID on the wire (both directions)** = first payload field = `BE16(id) ^ 0xA569` (client writer `sub_720A60`→`sub_721480`; reader `sub_722920`). Dispatch peeks the ID then resets the cursor; handlers read fields starting at payload offset **2**.
+
+### 4.5 S-box (connect-type byte only)
+
+`payload[0]` of connect frames: `wire = ENC[256*row + value]`, `value = DEC[256*row + wire]`, `row ∈ 0…15` (see §1 — **key >15 is out of table bounds**).
+
+Used by: greeting encode (server) and greeting decode (client). Normal d0 frames would use the socket key as row but are unused. See §6 for how the row is chosen.
+
+---
+
+## 5. Packet payload layout & IO primitives
+
+Payload = `[u16 masked ID][fields…]`. Field primitives (degree 1–3 unless noted):
+
+| primitive | wire layout | decompile |
+|---|---|---|
+| u8 / u16 / u32 | masked per §4.4 | `sub_7213F0`/`721480`/`721510`, readers `sub_7228C0`/`722920`/`722990` |
+| **string** (`str`) | `BE16 len ^ 0xA569` + chunk-masked bytes | write `sub_720AD0`→`sub_722DC0`, read `sub_723410` (cursor `sub_723740`) |
+| **buffer** (`buf`) | chunk-masked bytes, **no length** (caller writes length first) | write `sub_720B20`→`sub_721620`, read `sub_720B50` |
+| **stream** | `BE32 len ^ 0x96CA5395` + chunk-masked bytes, `cursor += len+4` | write `sub_7216B0`, read `sub_722A70`→`sub_721BE0`→`sub_721B00`/`721B80` |
+| **keyed string** (`strX`) | `BE16 len ^ 0xA569` + XOR-cipher bytes (§4.2, seed = key arg) | write `sub_720AF0`→`sub_722EE0`, read `sub_720B00` (id31 keys: 287454020 / 1144201745) |
+| plain u16/u32 (deg0) | BE, unmasked | `sub_6F2620`/`sub_6F2630`, readers `sub_6F2720`/`sub_6F2730` |
+
+Compact C→S sequences per id: `notes_cs_sequences.txt` (`SEND` = caller flushes). S→C handler field orders: `HANDLER READ SEQUENCES` in `notes_handler_reads.txt`.
+
+---
+
+## 6. Greeting (S→C connect frame) — exact format
+
+Built verbatim by client `sub_66163D` (L541502–541566), parse side of `sub_661AC8`:
+
+```
+payload (P bytes, plain except payload[0]):
+  off 0 : u8  connectType — must DECODE to 0 (S-boxed on wire, §4.5)
+  off 1 : u16 A       — unused on success
+  off 3 : u16 B_ch    — channel; 0xFFFF / 0xFFFE = error return
+  off 5 : u32 key     — v7; all later stamps use key8 = v7 & 0xFF
+  off 9 : u16 len + string bytes   (stored via sub_6636FE; empty allowed)
+  [after string: NOTHING — client tries to read u8, bounds→0 → short branch]
+```
+
+After parsing (success): `vtable+28(3)` → socket degree 3, `vtable+32(v7)` → key/keyset=1, then WSAAsyncSelect.
+
+**Stamp byte / row choice** — client (byte120=0 branch, `sub_724F30`):
+
+```
+row = key8_derived = (u8)((B ^ (102 + 40)) - 231) = (B ^ 142) - 231   (mod 256)
+payload[0] must satisfy: DEC[256*row + wire] == 0  →  wire = ENC[256*row + 0]
+```
+
+Because the table only has keys 0…15, **choose `row ∈ 0…15` and set `B = ((row + 231) & 0xFF) ^ 142`** (e.g. row 0 → B = 105 → wire byte `ENC[0] = 0x00`). The stamp is *not verified* here — any consistent (B, row) pair works; `B` is free.
+
+Channel semantics (`sub_630F17`, L497452): success iff `B_ch == sub_62EE5B()` **or** caller passed `a2==0`. `sub_630F17`'s `a2` = `sub_627F43`'s `lpCaption` (via `sub_631EA2`, L498096). The **startup path** (`sub_62956C` L490365: `sub_627F43(v81, (LPCSTR)1)`) passes `a2=1` ⇒ **channel must equal `sub_62EE5B()`** (L495398): config-bitmask lookup on `*(u32*)dword_921760` — bit1→197, bit16→1, bit4→48, **bit8→34**, **bit64→31**, bit2→4, else 0. The reconnect path (`sub_632C13` L498895) passes `a2=0` ⇒ accepts any channel except the `0xFFFF`/`0xFFFE` error codes. **Recommended default: 34 (TW, config bit8); make it configurable (31 possible if bit64).** Never send `0xFFFF`/`0xFFFE`.
+
+Extended greeting branch (u8 after string == 1) is optional and flag-gated (`sub_655057(4)` → 3×u8, `sub_6550AD(4)` → u16); the **short form (no trailing byte) works under all client configs** and is recommended. Note: short form leaves the patcher-path out-param uninitialized — only read on channel *mismatch*, which we avoid by sending the correct channel.
+
+### Server greeting recipe
+
+```
+row = 0 (or any 0..15) ; B = ((row + 231) & 0xFF) ^ 142      # 105 for row 0
+key  = any u32 (e.g. 0) ; key8 = key & 0xFF
+channel = config (34 default)
+name = "" or short server-name string
+payload = [ ENC[256*row + 0] ]                                # connectType 0, S-boxed
+        + BE16(0)                                             # A
+        + BE16(channel)                                       # B_ch
+        + BE32(key)
+        + BE16(len(name)) + name bytes
+frame = [ B ] + BE16(len(payload)) + payload                  # plain length, no CRC
+send immediately on accept; after sending, server sendSeed := 43 (40 + 3)
+```
+
+---
+
+## 7. Login exchange — exact recipes
+
+All normal frames: §3.2 (server stamps S→C with `+102`, verifies C→S with `+192`, seeds per §4.1).
+
+### 7.1 C→S id0 — built and sent inside `sub_626F1D` itself (L488104–488115)
+
+```c
+CSendPacket::possible_ctor_or_dtor_2(v5, 0);              // L488104 → base ctor (id=0, degree 2), writes masked u16 id (sub_720A60 inside)
+sub_720A80(v5, *(dword_8D2A28 + 8));                      // u32 #1
+sub_720A80(v5, *(dword_8D1928 + 88));                     // u32 #2
+if (sub_6550AD(37) != 0)                                  // L488108  ← flag37 (same flag gates packet 67 at L488127)
+    sub_720A80(v5, *(dword_8D89F4 + 88));                 // u32 (conditional)
+sub_720A80(v5, *(dword_8D5E64 + 108));                    // u32 #3/#4
+sub_720A80(v5, sub_64E8AB(dword_921774));                 // u32 #4/#5
+if (sub_655101(4) != 0)                                   // L488113  ← sub_655101 = JMP thunk of sub_655057 (bitmask bit4)
+    sub_720A80(v5, *(dword_8D5E64 + 112));                // u32 (conditional)
+sub_5FDCA3(v5);                                           // L488115 send → sub_6612CC
+```
+
+All `sub_720A80` writes are masked u32s (BE `^0x96CA5395`, degree 2). So payload = `[BE16(0)^0xA569][N × u32]`, `P = 2 + 4N`, **`N = (P-2)/4 ∈ {4,5,6}`** (4 unconditional + up to 2 conditional):
+
+- **N=4** ⇒ flag37 clear **and** bit4 clear → packet 67 must **NOT** be sent
+- **N=6** ⇒ flag37 set **and** bit4 set → packet 67 **MUST** be sent
+- **N=5** ⇒ exactly one flag set — **ambiguous from id0 alone** → `sendId67` must be a server config knob (see §11)
+- N=7 impossible (only two conditional u32s; max = 4 + 2)
+
+(Observation, client-internal, no server impact: between packets 2 and 1 the client calls `vtable+28(*(dword_8D2760+40), 3)` when that member is non-null, L488144–488148.)
+
+id0 arrives with recvSeed=40, stamp `(key8+231)^232`, cipher/CRC seed 40. The u32 values are opaque (config/state echo) — record them, never needed for the response.
+
+### 7.2 S→C responses
+
+Minimal **no-op** form for each (verified safe):
+
+| order | id | payload | notes |
+|---|---|---|---|
+| 1 | 192 | `[u8 flag=0]` | `sub_4BBE30` L166865: flag≠0 → stream → `sub_4BBD2A` → write `fxdynimginfo.ssd`; **flag=0 → immediate return, keeps local cache; return value ignored by `sub_626F1D`** |
+| 2 | 2 | `[u8 flag=0]` | `sub_65814A`: flag≠0 → stream → write `filterstr.ssd`; flag=0 no-op; return ignored |
+| 3 | 67 *(only if flag37)* | `[u8 flag=0]` | `sub_657DDC`: flag≠0 → stream → write `multisvr.ssd`; flag=0 no-op; return ignored. **Sending 67 when the client didn't set flag37 (or omitting it when set) fails the login** — client compares next packet id against 1 |
+| 4 | 1 | `[u8 flag=0]` | `sub_660D5A` L540969: bit68 off → `[u8]==0 → return 0`; bit68 on → `[u8=0]` (skip stream), then tries second `[u8]` (bounds→0 → skip), returns 0. Return 0 short-circuits the gated extra read in `sub_626F1D` L488151–488152 ⇒ **one zero byte works under both config states** |
+| 5 | 51 | `[u8 flag=0]` | `sub_64F1EA`: flag=0 → copy local cache, no-op; return ignored |
+
+Each payload = `BE16(id)^0xA569` + `u8(0)` → P = 3. Seeds/stamps for the sequence (key8 from greeting, no 67): 192→seed43, 2→46, 1→49, 51→52; with 67: 49/52/55 (…see §4.1 table). All d3.
+
+`sub_626F1D` returns 2 on full success (0/1 = fail), waits per packet with `sub_660FCB(10000,100)`.
+
+### 7.3 `.ssd` container format (needed when flag≠0, e.g. real server list)
+
+File written by client `sub_723DD0` from the received stream; read by `sub_724870`:
+
+```
+"ssi1"                       4 bytes
+u32 LE  adler32(payload)     Adler-32 with INIT (s1=0, s2=0) — NOT the standard init 1!
+payload:
+  u8   0x18                  (magic 24, checked by sub_724640)
+  u32 LE dataLen             (= rawLen+1 if raw, zlen+5 if zlib)
+  u8   flag                  0 = raw, 1 = zlib
+  flag==1: u32 LE rawLen + zlib(rawLen) bytes
+  flag==0: raw bytes (rawLen = dataLen - 1)
+```
+
+**The packet stream (id1/id192/id51 content) = the RAW `.ssd` content** (e.g. the multisvr list below — NOT the `0x18` payload). The full file container is assembled **client-side** by `sub_723DD0`: it calls `sub_7239D0`, which builds the `0x18` payload from the raw buffer (zlib-compressing when `compressed+4 < rawLen`, else flag=0 raw copy), then writes `"ssi1"` + adler32 + payload. So the server only ever produces the raw content inside the stream.
+
+**multisvr.ssd payload content** (parser `sub_6606F1`, plain LE readers `sub_724A30/50/70/C30` on the *decompressed* bytes):
+
+```
+u8  count1
+count1 × { str str u32 }        str = u32 LE len + bytes (sub_724C30)
+u16 count2 (LE)
+count2 × { u32 ip (4 bytes, network order), u16 port (LE), u8 flag }
+u8  trailing byte               (stored to global v17[11])
+```
+
+Reference file in repo: `multisvr.ssd` = 16 entries (`00 | 10 00 | ip port flag …`): IPs `210.208.92.71–78`, ports `3838` (`fe 0e`) and `3848` (`08 0f`), all flags 0. `filterstr.ssd`/`fxdynimginfo.ssd` decompressed contents are the filter/notice-image tables (see file dump).
+
+`multisvrn.ssd` (config bit68, parser `sub_660873`): `u8 count` × `{ u8 idx, str, str }` — separate format.
+
+---
+
+## 8. Dispatch (S→C) & C→S references
+
+- Recv pipeline: `sub_65719D` (factory) → `sub_630C3B` → `dword_8D189C` VT+160 → `CMainWnd::sub_6341F4` — order: general table `dword_9222A8[65536]` → game table `dword_8D8EC8[73]` → stage virtual (`CStage::sub_4E1393` at **VT+184** — the code's true vptr offset; label `0x8089C0`+204 is the same slot; full chain in §12.2). Registered examples: 73→`sub_4DB0BC`, 186→`sub_542762`.
+- **Full id→handler tables: `notes_dispatch_tables.txt`** (CStage / CGameStage / CSquareStage / CSessionStage / CLobbyStage / CExchangeStage / manual entries / broadcast listeners; known unresolved entries are listed inline).
+- **C→S field sequences: `notes_cs_sequences.txt`** (e.g. `0: u32 SEND`, `2: u8 u32 buf strX str`, `31: u8 strX`, `50: buf`, `196: u16 buf str str u16 u8 str`).
+- Send pipeline: `sub_6612CC` → `sub_724FD0` → `sub_5FB22D` → `sub_7252F0` (200 ms rate-limit `sub_661042`; errors 1/14 → NetworkError).
+- Handler reads start at payload offset 2 (dispatcher consumes the ID).
+
+## 9. Typed packets (only 3 RTTI-typed CPacket instantiations)
+
+| class | id | notable fields |
+|---|---|---|
+| `PUserInfoResult` | 73 | handler `sub_4DB0BC`; full read layout in §13.3 |
+| `PTimebombServer` | 186 | handler `sub_542762` |
+| `PTimebombClient` | 147 | C→S only |
+
+Everything else is raw id + field sequence (no named enums in the binary; ids live in template args / registration / send-site literals).
+
+---
+
+## 10. Server implementation checklist (TypeScript/Bun/SQLite target)
+
+1. **TCP listener** on configurable host/port; per-connection state: `recvSeed=40`, `sendSeed=40`, `key8`, stage = `greeting|login|game`.
+2. **On accept**: send greeting (§6) immediately; `sendSeed=43`; stage=login; expect id0 first within 10 s (client-side spec `sub_660FCB(10000,100)`). The reference server enforces this with `ID0_TIMEOUT_MS` (default 10000, `0` = off) — a silent peer is disconnected; a peer that **hangs up first** triggers the socket-close cleanup (`Connection.close()`), which cancels the timer so no phantom timeout is logged.
+3. **Frame codec**:
+   - recv (C→S, d2): accumulate; length = `(BE16@2 ^ 0xA569) + 5`; max `0x1FFFE`; verify stamp `(key8+231)^(192+recvSeed)`; decrypt §4.2 seed=`recvSeed`; CRC8 check init `seed&0xFF` over plaintext; `recvSeed += 3`.
+   - send (S→C, d3): payload → stamp `(key8+231)^(102+sendSeed)` → `0` → `BE32(P ^ 0x96CA5395)` → cipher seed=`sendSeed` → CRC8; `sendSeed += 3`.
+   - (Client-side view, for tests: it parses the greeting as plain `BE16@1 + 3`, and normal S→C frames as `(BE32@2 ^ 0x96CA5395) + 7`.)
+4. **Login**: parse id0 (N∈{4,5,6}; N=5 ⇒ config `sendId67`); reply 192, 2, [67], 1, 51 all `[u8 0]` per §7.2; honor 10 s per-packet pacing loosely (faster is fine — client polls 100 ms).
+5. **Dispatch**: ID `BE16^0xA569`; fields per `notes_cs_sequences.txt` (C→S) / `notes_handler_reads.txt` (S→C); route via `notes_dispatch_tables.txt` per current stage.
+6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
+7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
+
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 92 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+
+---
+
+## 11. Open items & runtime configuration
+
+| item | status | notes |
+|---|---|---|
+| Channel value in greeting | **config** | `sub_62EE5B()` per client config bits: 34 (bit8, default guess for TW) or 31 (bit64). Mismatch → login fails on startup path |
+| id67 expectation (flag37) | **config / inferred** | infer from id0 N: 4→no, 6→yes, **5→ambiguous → config knob `sendId67`** (same flag also adds one id0 u32; the other conditional u32 is bitmask bit4) |
+| Greeting `row`/`B`/`key` | free | any row 0–15; B derived (§6); key8 = key&0xFF used for all stamps |
+| Server port | **config** | client reads it from its own config/server list (`sub_65E301` → `sub_661512`); original list shows 3838/3848 |
+| `sub_655101` | resolved | 5-byte thunk `JMP sub_655057` (bitmask check) — same semantics as `sub_655057` |
+| Send vs recv degree interplay | resolved | §3.3 |
+| Post-login game flow | **resolved → §12** | startup order, dispatch chain, stage machine, and the first S→C pushes after id51 (`13` / `381`) are documented in §12; game logic (rooms/combat) still out of scope |
+| Lobby entry (stage 11) | **resolved → §13** | enter sequence `314 → 64 → [79] → [299] → 297` (+gated `264/304/11`) traced in `sub_4EF2D0`; `POST_LOBBY=id73` answers 297 with typed `PUserInfoResult [u32 0]` (73↔297 pairing inferred) |
+| Room success layouts (82/83/84/90) | **resolved → §13.10** | all five strategies' vt+16/20/24/52 dumped; Normal = 5-field 82 body, Ladder/Mission/Tournament = 3-field, Exchange = leading-u8 + stage 16/17; vt+52 is a no-op outside Normal |
+| C→S 76 invite variant | **parsed (§13.8/§13.9)** | invite-accept path writes `u16,u32,u8 0,u8 count,loop` (no str) — the reference parser (`server/src/protocol/join76.ts`) matches all three 76 shapes adaptively (dialog / exchange-dialog `u8 1` / exchange-invite `u8 0`) by exact consumption; the invite shape stays unreachable unless the server sends id24 |
+| C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
+| Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
+| d1 (CRC32) frames | unused on TCP | documented for completeness only |
+
+---
+
+## 12. Post-login game flow (traced in `CA.exe.c`)
+
+Resolves the §11 open item. Line numbers refer to `CA.exe.c`.
+
+### 12.1 Startup order — connect, the one login exchange, then stages
+
+1. `CFxApp::sub_62A364` (app init, L490830) → `sub_62956C` (L490128):
+   - **a. Connect**: `sub_627F43(v81, 1)` (L489006) → `sub_631EA2` → `sub_630F17(mgr, 1)` — 5× retry against the multisvr list, greeting wait `sub_661AC8`; channel must equal `sub_62EE5B()` (a2=1 = match required; a2=0 = any).
+   - **b. Login** (the **only** login exchange in the binary — `sub_626F1D` has the single call chain `sub_627BE2` ← `sub_62956C`): send id0, then synchronously wait (`sub_660FCB`, 10 s each, GetPacket polled every 100 ms) for **192 → 2 → [67 if flag37] → 1 → 51** in order. Any other id or timeout → `sub_6613C0` (close) + "ErrCannotLogin"/"ErrLoginNoReply". Success → return 2 (`sub_627BE2` maps 0→"ErrCannotLogin", 1→"ErrLoginNoReply").
+   - **c.** Local init (resources, display, FX) — no wire traffic.
+2. Stage system init `sub_62F7C8` (L496107): requested stage = **1**; factory `sub_63394B(CMainWnd, 1)` constructs **stage 1 = `CLoginStage`** (ctor L412084; 0x1ACC bytes, or 0x9B04 when `sub_655101(4)`).
+3. Main loop `CFxApp::sub_627214` (L497206): every ~5 ms → stage sync (`sub_63394B` when requested ≠ current) + packet pump (`sub_630E7D` → `sub_630C3B`).
+
+Login replies are consumed directly by `sub_660FCB`/GetPacket and **never reach the stage dispatcher**; anything the server sends after id51 stays buffered until the pump parses it.
+
+### 12.2 Recv → dispatch chain (per frame, after login)
+
+`sub_630C3B` (L497167, called from `sub_630E7D` each tick):
+
+- loops while `stageMgr+16 == *(dword_8D189C+188)` (requested stage == current stage type — a pending stage change pauses dispatch until the factory runs);
+- `socket VT+56` = GetPacket → parse next frame; error ≥ 3 → close + "errNetworkError" (`DispatchMainSocket, GetPacket error = %d`);
+- `CMainWnd VT+160` = `CMainWnd::sub_6341F4` (L500307), in order:
+  1. general table `dword_9222A8[id]` (lookup `sub_633D0E`; id 0 skipped),
+  2. game table `dword_8D8EC8[id]` (lookup `sub_633CD2`),
+  3. else **stage VT+184** — the stage dispatcher (`CStage::sub_4E1393` base, or the stage's own, e.g. `CLoginStage::sub_5D5D83`, `CLobbyStage::sub_4EC5C2`).
+
+Each stage dispatcher decodes its stage-specific ids first, then **unconditionally falls through to `CStage::sub_4E1393`** (base table). VT offsets in `notes_dispatch_tables.txt` are the code's true vptr offsets (dispatcher = **+184**; the earlier "VT+204" wording was label-relative: label `0x8089C0`+204 == true base `0x8089D4`+184).
+
+A second queue path (`sub_630E7D` tail → `CMainWnd VT+164` = `sub_63368C` → **stage VT+228**) is a per-packet hook, not the main dispatch: `CStage::sub_4DB7C8` (id==5 && flag25), `CLoginStage::sub_5D230F` (id2 + session-token check vs socket+24/+28 → closes `CWaitForLoginDlg`).
+
+### 12.3 Stage machine
+
+- Stage ids: **1 = `CLoginStage`** (initial), **10 = `CSelectServerStage`**, **11 = `CLobbyStage`** (0x7DF8 bytes), **20 = `CSquareStage`** (0x48B0, constructed only when config flag36 is on — otherwise "Close Program" + quit), **21 = transient marker** (never constructed; written directly by `sub_4DB6BE`), plus 3, 12, 13, 14, 16, 17, 18, 19 (factory switch `sub_63394B`, L499739–499871; stage 19 additionally gated by flag23).
+- `sub_62F96A(mgr, id)` (L496188) only records the request (and pushes the old id onto a history container); the factory runs on the next main-loop tick when requested ≠ `CMainWnd+188`.
+- Transition helpers: `sub_630792(mgr, mode)` (L496898) and `CStage::sub_4DB6BE` (L194940).
+- Reconnect paths go back to stage 1 (`sub_632C13` L498878 on socket-event state 10; `CSelectServerStage` failure paths L416249/416294) and call `sub_627F43(..., nullptr)` — connect + greeting with channel match relaxed; **no second id0 send site exists**, so a reconnected session does not re-run the login exchange (whether the original server re-authenticates in-band is not fully traced).
+
+### 12.4 First S→C after login — what advances the client out of `CLoginStage`
+
+`CLoginStage` falls through to `CStage::sub_4E1393` for every id, so these base-table pushes work from stage 1:
+
+| S→C id | path | effect |
+|---|---|---|
+| **13** | VT+192 → `CStage::sub_4DB6BE` | reads (zero-safe: `sub_7228C0` returns 0 past end; non-zero u8s are wire-masked `^0x5A`): `[flag17? u8][flag23? u8][u8 v3][u8 v4]` (+ optional flag52 store `dword_8D1814+1516`) → sets stage type **21** → `sub_62F96A(11)` (lobby) or `(20)` (square) per `sub_6214E5()` (= `sub_621489() \|\| sub_621497()`, config predicates). **No client reply.** Empty payload is valid. |
+| **381** | direct → `sub_630792(mgr, 2)` | payload unread; resets socket state (`sub_66132A`, `sub_66121D`) → stage **11 (lobby)** + `sub_4DBD68()` → **client then sends C→S id389 `[u32]`** (see §12.6) → mode 2 stored (`sub_62A87C`). |
+
+Other ids evaluated from stage 1 (harmful only if the server sends them at the wrong time):
+
+- **374** → VT+216: **no-op in `CLoginStage`** (stub `0x4DAAC3` = `ret 4`); only effective where VT+216 is overridden — `CLobbyStage::sub_4E2BFF` and `CSelectServerStage::sub_5D736B` (gated `this+5251==2`) → `sub_4DB6BE`. I.e. 374 is a lobby/select-server-side re-transition, **not** the post-login push.
+- **21** → VT+212 → `CStage::sub_4E01B6` — notice/message-box handler, not a transition.
+- **14/19/31/188/232/260…** → assorted VT handlers (see `notes_dispatch_tables.txt`).
+- A **second** id2 on the queue path (VT+228 `sub_5D230F`) closes the wait dialog, but only with matching session fields — the login sequence already consumed its own id2.
+
+**Reference-server recommendation**: `POST_LOGIN=id13` (no client response required; lobby or square per client config) or `POST_LOGIN=id381` (forces lobby and elicits id389 as an observable ack). Default `none` = client stays on the `CLoginStage` screen (no push asserted until a real-server capture settles which one the original server used).
+
+### 12.5 `CLoginStage`-specific S→C ids (handled before the base fall-through)
+
+`CLoginStage::sub_5D5D83` (L415365) handles ids {4, 5, 6, 11, 12, 57, 59}, then unconditionally calls `CStage::sub_4E1393`:
+
+- **4** → `sub_5D5042` — large handler (login-result UI / URLs / message boxes); reads many fields, not fully expanded.
+- **5** → `sub_5D2FD8` (gated `dword_8D3390`/`dword_8D338C` — "checking id" mode): u8 flag — 0 → none, 1 → success path, 2 → "ErrInCheckingId" box.
+- **6** → `sub_5D4D12` (gated `dword_8D3390` — registration mode): u8 flag — 1 → success path, 2 → "ErrInRegisteringId" box.
+- **11** → `sub_5D3AB8`: stream = `str + 3×u16` → `sub_62790D(dword_8D2A1C, str, u16, u16, u16)`; then u8 mode — 1 → two strings → `sub_63D472`/`sub_63D4AA` (dword_8D2070), 2 → (other branch).
+- **12** → `sub_5D24FD`: `u16 count` must equal the existing server-list size (`sub_438F32(dword_8D606C+8)`), then `count × u16` → `sub_65CFDB(list, i, v)` — per-entry status update of the list built from id1/multisvr.ssd.
+- **57** → `sub_5D2565`: `u8 + str` → notice box via wait dialog (if `this+1712`); else `sub_62F929` (close socket).
+- **59** → `sub_5D59B3` (flag11-gated): `u8` flag → branch on its value (flag 7 → error box path); config-gated, not fully expanded.
+
+### 12.6 C→S after login
+
+- **id389 `[u32]`** (field sequence `notes_cs_sequences.txt`: `389: u32 SEND`) — sent only by the `sub_630792(mgr, mode)` lobby-entry paths (mode 2 = packet 381; mode 1 = event path `sub_661231==10`; mode 0 = square→lobby path L430689). Payload = `sub_662547(dword_8D1810, 0)` = size of the session list at obj+388 (`sub_438F32`), i.e. **0 right after login**; the u32 is written with the normal field mask (`^0x96CA5395` on the wire).
+- No other C→S is forced by login or by the stage-13/381 transitions; everything else is user/game driven (see `notes_cs_sequences.txt`). The one exception is the **lobby-entry sequence fired by `CLobbyStage` enter** — documented in §13.1.
+- The `sub_630792` paths also run client-side state resets (`sub_66132A`/`sub_66121D`, `sub_4DBD68`) — no additional server behavior required.
+
+### 12.7 Server wiring
+
+`server/` implements `POST_LOGIN=none|id13|id381` (default `none`): the chosen S→C push is sent right after the id51 reply; id389 is registered as a logged handler. See [`server/README.md`](server/README.md).
+
+---
+
+## 13. Lobby stage (stage 11) — entry flow (traced in `CA.exe.c`)
+
+Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `POST_LOGIN=id381` → `sub_630792(mgr,2)` (client also sends C→S 389 first, §12.6). The factory `sub_63394B` then constructs `CLobbyStage` (0x7DF8 bytes) and calls its enter virtual **VT+160 = `sub_4EF2D0`** (L211639–L212623).
+
+### 13.1 C→S sent during enter — in code order
+
+| # | id | payload | gate | site |
+|---|----|---------|------|------|
+| 1 | **314** | empty | once-flag on `dword_8D61AC` obj+2572 (`!= 0` → skip) | L212154 → `sub_4C48B5` (L175140) |
+| 2 | **64** | `u16` = (obj+1047 + a2) — written with the 2-byte writer `sub_720A60`/`sub_721480`; negative values abort the send (`v3 < 0 → return 0`), so the wire value is always a plain u16 | once-flag obj+1049 == 0 ∧ v3 ≥ 0 | L212155 → `sub_4C4798` (L175081) |
+| 3 | **79** | `u16` = (obj+2095 + a2), same 2-byte writer | `sub_662547(dword_8D1810, 0) != 0` — **session-list size > 0** (0 right after login → skipped) | L212157–58 → `sub_4C4815` (L175107) |
+| 4 | **299** | empty | `!sub_62138C() ∧ sub_62136D()` (mode predicates) | L212161 → `sub_4C487E` (L175127) |
+| 5 | **297** | empty | **none — unconditional** (`sub_4E2C22()`) | L212240 → `sub_4E2C22` (L201487) |
+| 6 | 264 | empty | config flag14 ∧ `sub_62132B() == 79` ∧ `sub_62A7BA(session)` | L212243 |
+| 7 | 304 | empty | config `sub_655101(1)` ∧ ∃i∈{0,1}: `sub_6769F0(i) ∈ 7..10` | L212387 |
+| 8 | 11 | `u8 flag`; flag=1 → `5×str + u32 len + u32 ms` (`CUserSystemInfoCollector`), flag=0 → stop | config flag5 ∧ `sub_62BE8A(session)` | L212395 → `sub_4E7E6A` (L206001) |
+
+- `dword_8D61AC` = the **`CUserMap` singleton** (`TSingleton`, ctor L175424); its once-flags are zeroed with it (`sub_4C496C`, L175179 — reset path), so **314/64 fire on the first lobby entry of each CUserMap lifetime** (every fresh session).
+- Fresh login → lobby with default config: the client sends **314, 64, 297** (79 skipped as above; 299/264/304/11 are mode/config dependent).
+- All entry sends are fire-and-forget — the client never waits for a reply to any of them.
+
+### 13.2 What the server should push
+
+No client-side wait pairs any entry packet with a reply; the lobby renders from subsequent **server pushes**. The natural user-data push is the typed **S→C 73 `PUserInfoResult`** (§9):
+
+- registered into the **game table** `dword_8D8EC4/EC8[73]` by the `CServerPacketHandler<PUserInfoResult>` ctors — dispatched for **any stage** (§12.2); listener callbacks then fire via `sub_634131(CMainWnd, packet)`;
+- the **73 ↔ 297 pairing is inferred** (packet name + enter timing), not proven by a client-side wait — a real-server capture would settle it;
+- minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly.
+
+Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]`.
+
+### 13.3 S→C 73 `PUserInfoResult` read layout (`sub_4374A5`, L55956)
+
+Sequential wire order; the reader cursor starts at 2 (past the masked id, §8). Numeric widths are 1/2/4 bytes with the usual field masks (§4.4); `str` = masked `u16` length + chunk-masked bytes (§5, `sub_7231A0`). Slot letters `aN` = packet-object index in the decompiler (`a1[N]`) — **field semantics are unnamed** in the binary.
+
+```
+u32 present;                          // stop here when 0
+u32 a7;  if (a7 == 1) u8 a8;
+str a17; u8 a35; str a109; str a103; u8 a102;
+[str a78 if config sub_655101(4)]
+u32 a36; u32 a37; u32 a38; u32 a41; u32 a42; u32 a43;
+u8  byte@345;
+u32 a87; str a88; u16 a94; str a95;
+u32 a101; u32 a46; u8 a47; u32 a48..a54 (×7 u32);
+[if config flag8: ×10 { u32; u8; u32 }]
+u32 a39; u32 a40; str a115; u16 a121; str a11; str a23; str a29;
+u32 a44; u32 a45; u32 a84; u32 a85; u8 a86;
+u32 a122; if (a122 != 0) { u32 a123; u32 a124; u32 a125; u32 a126; }
+u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
+[if config flag30: u32 a149; u32 a150]
+```
+
+### 13.4 Other lobby-stage C→S triggers (after entry)
+
+| id | payload | trigger | site |
+|----|---------|---------|------|
+| 388 | empty | `CGlobalButtonDlg` command **6003** → stage **VT+248** = `sub_4E4E45` (L203494), gated `sub_62A80A(session)`; sets `this[8061] = 1` | L203542 |
+| 389 `[u32]` + 12 (empty) | leave lobby → **server select (stage 10)**: stage **VT+296** = `sub_4E325D` (L201954) runs `sub_4DBD68()` (→389, list size), sends 12, sets `CMainWnd+256 = 1`, `sub_62F96A(mgr, 10)` | L201959–65 |
+| 11 | flag5-gated system-info report (§13.1 row 8), also sent outside enter | L206001 |
+
+Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing.
+
+### 13.5 Lobby-stage S→C dispatch (for the server)
+
+`CLobbyStage::sub_4EC5C2` handles **15, 24, 28, 31, 64, 70, 82–90, 196, 208, 239, 241, 261, 289, 290, 299, 366, 373** (canonical list: `notes_dispatch_tables.txt`) and — via `CChatStage::sub_4D27EA` — also serves the chat-level and `CStage` base ids (full chain: lobby → CChatStage → `CStage::sub_4E1393`, each re-reading the id from cursor 0). Typed id73 bypasses the stage dispatcher via the game table (§12.2). **Payloads and semantics of every lobby id: §13.7.**
+
+### 13.6 Server wiring
+
+`server/` registers the entry sequence as logged handlers — **314** `lobbyInit`, **64**/**79** `lobbyPage*` (log the `u16`), **299** `lobbyFlag299`, **297** `lobbyHello297` (triggers `POST_LOBBY=id73` → push `id73 [u32 0]`), plus log-only **264**/**304**/**11**/**388**/**12** — behind `POST_LOBBY=none|id73` (default `none`). See [`server/README.md`](server/README.md).
+
+### 13.7 Lobby-stage S→C catalog (`sub_4EC5C2`, L209304)
+
+Dispatch chain (each level re-reads the id from cursor 0): **`CLobbyStage::sub_4EC5C2` → `CChatStage::sub_4D27EA` (L186877) → `CStage::sub_4E1393`** — lobby ids that `return` inside the first switch skip the rest; ids not listed there fall through (so the lobby also serves every `CStage` id, e.g. 64 → `sub_4BF108`). Reader helpers: `sub_7228C0`=u8, `sub_722920`=u16, `sub_722990`=u32, `sub_723680/7236A0`=str (masked u16 len + bytes); overrun → 0 (§5).
+
+| id | handler | payload (after id) | semantics |
+|----|---------|--------------------|-----------|
+| **7** | `sub_4E75E8` | `u8 ok`; ok → `u8 channel, u32 ip, u32 port, u16 key` (port/key ≠ 0) | channel-connect result → stores info (`sub_6611CB`); if session-state allows → **client sends C→S 6** = `u8 count + count×{str, u32}` (session names/values); else "CantConnectChannel" box + VT+252(this,0) |
+| **15** | `sub_4E7D9E` | none | **kick**: message box → close socket (`sub_62F929`) → `PostQuitMessage` |
+| **24** | `sub_4EA384` | `u16, u32, str, [u8 if sub_621479()], str, [u8]` | invite/notice dialog — strings `ReceiveInvite` / `RoomDestroyed` / `ReceiveInviteExchange` (dispatch gate `sub_676ED8(dword_8D1AD0,7)==0`) |
+| **28** | `sub_4EC102` | `u8 count`; ×count: `u8 kind` — kind0: `str, str, u16, u16×8` → `CEventNoticeDlg`; kind1: `str, u8, u8` → `CRecommendMapDlg` | dialog batch (event notice / recommend-map) |
+| **31** | `sub_4E7C49` (VT+224) | `u8 mode` — 1 → practice dialog (or flag34 → `sub_6627D7`); 3 → PC-room dialog (flag64+session); else → `CStage::sub_4DD50A` = `u8 0 + str → message box` | practice/PC-room mode push |
+| **64** | fall-through → `CStage::sub_4BF108` + lobby tail (UI refresh) | `count×{ u32, 16×u8 }` **until stream end** (no count field; loop `cursor < len`) | list fill (0xCC-byte entries, key + 16 u8s) + `CUserMap` display refresh |
+| **70** | `sub_4E3246` | none | close UI (`this+3480`) + session state=0 |
+| **82** | `sub_4E52D1` | `u8 code`; 0 → `u16 slot, u32 sessionId, u8 A, u8 B, u8 C` via strategy vt+16 (§13.9) | **create-room result**: 1 SameRoomExist, 2 NoEmptySlot, 3 CantCreateRoom, 4 NoAuthority, 5 InvalidGradeCreate, 6 InvalidLucciCreate, 7 InvalidGachaponCreate, 8 DontHaveTMItemCreate, 9 UserRejectCreateSession, 10 InvalidLevelCreate, 11 TournamentAlreadyStarted |
+| **83** | `sub_4E5BAD` | `u8 code`; 0 → `u8 C, u16 slot, u8 B, u8 A` via strategy vt+24 + `sub_4E3FD9` (§13.9) | **join-room result**: 1 WrongPassword, 2 CantJoinRoom, 3 InvalidGrade, 4 InvalidLucci, 5 InvalidGachapon, 6 DontHaveTMItemJoin, 7 UserRejectJoinSession, 8 InvalidLevel |
+| **84** | `sub_4E62D9` | `u8 code`; 0 → `u16 slot, u32, u8, u8` (slot = `CGameSessionSlot` index; then strategy vt+20, §13.9) | **quick-join result**: 2 CantFindEmptyRoom, 3–8 same join errors as 83 |
+| **85** | `sub_4E37F7` (VT+372) → `sub_4E3583` | `u16 slot` + full slot body (below) | **slot full update** |
+| **86** | `sub_4E51B3` (case `'V'`, direct) | `u8 code`; 0 → `NotValidRoomInfo` box; ≠0 → strategy **vt+28** = `sub_4F319F` (Normal): `8×{ u8 present; [present → u8, str, u16, u8, u8] } + u32` → builds `CRoomDetailInfoDialog` | **room-detail dialog** push (row flag/str/u16/u8/u8 per slot 0..7 + trailing u32) |
+| **87** | `sub_4E3830` (VT+376) → `sub_4E368A` | `u16 slot` + variant body (below) | **slot update** (no u16 field; `+27=0`, `+30:=255` defaults) |
+| **88** | `sub_4E5298` (VT+380) → `sub_4E4C7C` | `u16 slot, u32 must == slot.sessionId, u16 mask` + masked fields (below) | **slot incremental update** |
+| **89** | `sub_4E3FA0` → `sub_4E3B2F` | `u16 slot, u32 must == slot.sessionId` | **slot clear** (valid flag → 0) |
+| **90** | `sub_4E693D` | `u8 code`; 0 → `u16 slot, u32 sessionId` via strategy vt+52 → **stage 18** (§13.9) | create-variant result (UserRejectCreateSession / DontHaveTMItemCreate / CantCreateRoom / NoEmptySlot) |
+| **196** | lobby tail | none | refresh session-name display (`sub_66249E` loop) |
+| **208** | lobby tail | none (per-session status read from session list) | **guild-join result**: status 3 `UserBannedGuild`, 4 `GuildJoinSuccess2`, 5 `GuildWaitEndFail`, 6 `GuildReq7dayExpired`, 98 `GuildAcceptedButLimitOver` boxes (flag61 gate at end) |
+| **239** | `sub_4EA2BC` | none | session-state UI action (`this+30668=1`, panel update `sub_4F3409`) |
+| **241** | `sub_4EAF19` | `str, u32×7` | grade notice: `GradeNotice_InformGradeUp/Down` + `GradeNotice_InformLadderRank` boxes |
+| **261** | `sub_4E2BDF` → `sub_577CA3` | `u8 ok` | shop-server connect result: 0 → "CannotConnectToShopServer" + VT+252(this,0); ok → `sub_4DAB2E(1)` |
+| **289** | `sub_4EA99E` | `str, u32 count, count×u32` | item-expired notice (`UMItemExpired1/2`) |
+| **290** | `sub_4EAC8B` | `str, u32 count, count×{u32, u32}` | item-sold notice (`UMItemSold1`) |
+| **299** | inline tail (flag30) → `sub_4E3128` | none | internal slot-state reset (config-gated) |
+| **366** | `sub_4E3305` | none | `session+1516 = 1` flag |
+| **373** | `sub_4E789C` | `u8 mode`; mode1 → `u8 channel, u32 ip, u32 port, u16 key` (ip/port ≠ 0) | channel **(re)connect**: `sub_66132A` reset + `sub_6611CB` + `sub_661E9D` connect (sets `this+8061`) |
+
+**`CGameSessionSlot` model** (RTTI L202170): 192-byte records in a vector at lobby+6760/6761; `sub_4E352E(this, idx)` = bounds-checked `begin + 192×idx`. Slot fields (dword offsets): `+2` str name, `+8` valid flag, `+17` u32 sessionId, `+18/+21/+24/+27/+33/+36/+39/+42` u8s, `+30` u16, `+45` u32.
+
+- **id85 body** (`sub_4E3583`): `u16 slot` (read first by the wrapper `sub_4E37F7` = VT+372: bounds-check `sub_4E352E` → fill → `VT+392(this,1)` list-refresh notify) then `u32 sessionId(+17), str name(+2), u8(+18), u8(+21), u8(+27), u16(+30), u8(+33), u8(+36), u8(+39), u8(+24), u32(+45), u8(+42)` (valid flag `+8:=1` set implicitly, not on the wire).
+  **Semantics from the join path** (C→S 76 builder L205152): join looks the slot up, requires `+8 valid`, reads `roomNo = +11 (byte44)` and `sessionId = +17 (byte68)`, and **opens the password dialog iff `+18 (byte72) ≠ 0`** — so `+18` is the *has-password* flag; a joinable no-password room pushes `0` there. `+30` is never read by join (id87 even resets it to 255), `+11`/`+14` are written at enter (`roomNo = index`), not on the id85 wire.
+- **id87 body** (`sub_4E368A`): `u32 sessionId(+17), str name(+2), u8(+18), u8(+21), u8(+33), u8(+36), u8(+39), u8(+24), u32(+45), u8(+42)` — **6 u8s** between str and u32; `+27:=0` and `+30:=255` are fixed locally (not read).
+- **id88 body** (`sub_4E4C7C`): after `u32 sessionId` (must match or packet is dropped): `u16 mask`, then in code order for each set bit — b0 `u8(+27)`, b1 `u16(+30)+u32(+45)`, b2 `u8(+33)`, b3 `u8(+36)`, b4 `u8(+39)`, b6 `u8(+18)`, b5 `str` (name), b7 `u8(+42)`, b8 `str + u8(+18) + u8(+24) + u8(+21)`.
+- **id89 body**: nothing after the matched `u32` — invalidates the slot.
+
+**Reference-server note**: none of these are required for the client to *render* the lobby (it builds the empty UI in enter); they are progressive pushes. The room/join result codes (82/83/84/90) and slot updates (85/87/88/89) are the core of the room-list feature. Pushing id7/id373 hands the client a channel ip:port — it will **open a second connection** there (and answer with C→S 6), so a single-connection reference server should not send them.
+
+**Reference-server knob**: `ROOM_LIST=none|single|multi` (default `none`) — pushes after each lobby entry (C→S 11, the enter sequence's last step, by which the slot vector is sized): `single` = one S→C 85 (slot 0, `sessionId=1`, `ROOM_NAME`, all other fields 0 → password flag 0); `multi` = three S→C 85 (slots 0..2, sessionIds 1..3, names `` `${ROOM_NAME} ${i}` ``). Combined with `ROOM_JOIN=success` this closes the loop: list entry → click join (76) → 83 → stage 12. Byte-exact builders for **85/87/88/89** (incl. 88's mask and code-order emission b6-before-b5, and 89's sessionId guard) ship in `server/src/protocol/roomPushes.ts` with codec tests; only 85 has an evidenced trigger so far — 87/88/89 await one.
+
+### 13.8 Lobby C→S room operations (request side of §13.7)
+
+| id | payload | sent by | pairs with |
+|----|---------|---------|-----------|
+| **75** | per-site variants, e.g. L212812: `u8, str, str, u8, u8, u8, u8, u8, str, u8, u8, u8` (write helpers: `A40`=u8/1-byte, `AD0`=str, `A80`=u32/4-byte, `A60`=u16/2-byte — widths confirmed from `sub_7213F0/721480/721510`) | room-manager methods at lobby+10196: `sub_4F0D01` (L212786), `sub_4F165D` (L213254), `sub_4F22C1` (L213873), `sub_4F3409` (L214689 — also invoked by **S→C 239**, i.e. server-triggered create) — none are vtable entries and none carry RTTI comments, so **which sender a given client mode uses is undetermined** | S→C **82** / **90** (create results) |
+| **76** | dialog path (`sub_4E6C69`, L205152): `u16 (slot+44), u32 sessionId (slot+68), [u8 1 if sub_621479()], str password, u8 sessionCount, then per-session bytes (config-gated loop)` — **invite-accept path (L208003) differs**: `u16, u32, u8 0, u8 sessionCount, loop` — **no password str at all** | `sub_4E6C69(this, slotIdx, password)` (L205078) — password from param or `CSessionPasswdDlg`; invite variant is sent from inside the **S→C 24** handler (accept invite) | S→C **83** / **84** (join results) |
+| **77** | `u8 sessionCount, count×u8 (byte run from sub_4E865F), u8 mode` (mode = flag61 ? registry value : (a2 ? 2 : 8)) | `sub_4E86E4(this, a2)` (L206437), gated `this+7667 != 0 ∧ this+7342 == 0`; also invoked from **S→C 239**'s else-branch with `a2=nullptr` (mode 8); ends with VT+252(this,1) | **S→C 156** (inferred): the CGameStage table routes 156 → `sub_518501` (or `sub_51F7AE` when `sub_6214E5`), whose body does `sub_62F96A(mgr, 11)` (Normal; 20 on the other branch) — the only in-room-stage entry that returns to the lobby; empty body (handler reads no fields). Pairing is by elimination — the original RE could not isolate it; server knob `ROOM_LEAVE=none\|id156` |
+
+Full per-site write sequences: `notes_send_sites.txt` (IDs 75/76/77). The room-manager object (lobby+10196) both sends 75 and reads the success continuations of 82/83 — it is the hub of the room feature.
+
+**Reference-server note**: the three 76 senders collapse into three wire shapes — normal dialog (L205152/L433690 with `sub_621479()` false), exchange dialog (same builders with the flag byte `u8 1`), and exchange invite-accept (L208003, `u8 0`, no str). `server/src/protocol/join76.ts` discriminates them by trying each shape and requiring exact consumption (the payload reader throws on overrun), logging which one matched.
+
+### 13.9 Room success payloads & the lobby strategy (closes §13.7/§13.8)
+
+**Lobby strategy object** (member at lobby+10196, built by `sub_4E280E`, L201196): selected by the **mode byte** = `sub_62132B()` = `sub_4C123F(server-list, channel)` — the **`flag` byte of the `.ssd` entry** the channel came from (our `SERVER_LIST=self` writes `flag=0` → normal):
+
+| mode | strategy | size |
+|------|----------|------|
+| 128 (`sub_621479`) | `CExchangeLobbyStrategy` | 0x1C |
+| 43–71 (`sub_62136D`) | `CLadderLobbyStrategy` | 0x90 |
+| `sub_6214C9 ∨ sub_6214D7` | `CSpecialTournamentLobbyStrategy` | 0x90 |
+| 78 (`sub_621351`) | `CMissionLobbyStrategy` | 0x90 |
+| otherwise | **`CNormalLobbyStrategy`** (vftable `0x8099D4`) | 0x90 |
+
+The id82/83/84/90 **success** branches dispatch into the strategy (vtable slots): `vt+16` create, `vt+20` quick-join, `vt+24` join, `vt+52` special-create. `CNormalLobbyStrategy`'s four success methods (each ends with `sub_62F96A(dword_8D1AC0, stage)`):
+
+| result | wire payload (after id, code=0) | strategy method | transition |
+|--------|--------------------------------|-----------------|------------|
+| **82 create success** | `u16 slot, u32 sessionId, u8 A, u8 B, u8 C` — A→`sub_62B5CA`, B→`sub_62A785` (15 = special), C→`sub_62A5B7` | `sub_4F2EA6` (vt+16, L214489) | **stage 12** |
+| **83 join success** | `u8 C, u16 slot, u8 B, u8 A` (vt+24 `sub_4F2C4B` reads C; then `sub_4E3FD9` reads slot/B/A — slot lookup is best-effort: missing slot still transitions) | `sub_4F2C4B` + `sub_4E3FD9` (L214348/L202677) | **stage 12** |
+| **84 quick-join success** | `u16 slot, u32, u8, u8` (read in `sub_4E62D9` case0 before dispatch; the u32 is consumed but **discarded** — sessionId comes from the local slot) | `sub_4F2C2E` (vt+20, no reads) — **only called when the slot lookup succeeds**; missing slot → no state setup and **no stage transition** | **stage 12** (slot found only) |
+| **90 special-create success** | `u16 slot, u32 sessionId`; hardcodes `A=0, B=15, 62A750=1, 62B5E0=1` | `sub_4F2C80` (vt+52, L214360) | **stage 18** |
+
+Failures (code ≠ 0) only show the message box — no further fields (§13.7 rows 82/83/84/90).
+
+**Other strategies override these methods — the layouts above are `CNormalLobbyStrategy`-specific** (vtables: Exchange `0x80985C`, Ladder `0x8098C4`, Mission `0x80998C`, Tournament `0x809A1C`):
+
+| strategy | vt+16 (82) | vt+20 (84) | vt+24 (83) | vt+52 (90) |
+|----------|-----------|-----------|-----------|-----------|
+| Normal | `sub_4F2EA6` (table above) | `sub_4F2C2E` | `sub_4F2C4B` (reads u8) | `sub_4F2C80` → stage 18 |
+| Ladder | `0x4F15CF` (not dumped) | `0x4F15AF` | `sub_4F15BF` — **reads nothing**, → stage 12 | `0x4F2061` = `ret 4` **no-op** |
+| Mission | `0x4F2233` | `0x4F21FB` | `sub_4F220B` — reads u8, → stage 12 | `0x4F2061` **no-op** |
+| Tournament | `0x4F3ED2` | `0x4F3EB2` | `sub_4F3EC2` — **reads nothing**, → stage 12 | `0x4F2061` **no-op** |
+| Exchange | `0x4F0C5D` | `0x4F0B56` | `sub_4F0B66` — reads u8 → **stage 16 if ≠0 else 17** (not 12!) | `0x4F2061` **no-op** |
+
+Consequences: (a) the leading `u8` of the 83-success body exists only for Normal/Mission/Exchange — Ladder/Tournament clients would misalign on a Normal-shaped body (and vice versa); (b) id90 success only transitions on Normal; (c) `sub_4E3FD9`'s `u16 slot, u8, u8` tail runs for **every** strategy after vt+24. Our server pairs the Normal layouts with `SERVER_LIST=self` (`flag=0` → Normal) — a client on a non-normal channel (its own `.ssd`, `SERVER_LIST=noop`) gets a strategy-specific layout we have not fully mapped.
+
+**C→S 76 (join) — full payload** (dialog path, normal mode; mode 128 inserts one `u8 1` after the sessionId):
+
+```
+u16 roomNo (slot byte+44);  u32 sessionId (slot byte+68);
+[str password]   // empty string when the room has none (client opens CSessionPasswdDlg when slot+72 set)
+u8  count (= session-list size; 0 right after login)
+count × u8       // per-session mode byte: 12 if (sub_4E3974 ∧ mode128) else sub_676E91(...)
+```
+
+**Variant — invite-accept join (L208003, no password str)**: `u16 roomNo, u32 sessionId, u8 0, u8 count, count×u8` — a parser that unconditionally reads a `str` after the u32 will desync on this variant (unreachable unless the server itself sends an id24 invite).
+
+Grade-gate failure sends nothing (shows `InvalidGradeJoin` instead). **C→S 77**: `u8 count, count×u8, u8 mode` (mode = flag61 ? registry : (a2 ? 2 : 8)).
+
+**Reference-server knob**: `ROOM_JOIN=none|success|fail` (default `none`) — answers C→S 76 with S→C 83 (`success` → `u8 0, u16 0, u8 0, u8 0` → client transitions to **stage 12**; `fail` → `u8 2` = `CantJoinRoom`). The request parser (`server/src/protocol/join76.ts`) matches all three §13.8 shapes (dialog / exchange-dialog / exchange-invite) by exact consumption; an unrecognized payload is warned and dropped. C→S 75/77 are logged only.
+
+### 13.10 Slot vector sizing, per-strategy create (75) & non-Normal success bodies
+
+**Slot vector sizing (closes §11 "Slot vector sizing")** — the vector at lobby+6760 is **empty in the ctor** (`sub_4E4457` L211073 = zero-init) and resized **during enter**:
+
+- `*(lobby + 27036) = sub_62136D() ? 1049 : 560` (L212093) — **560 slots normally, 1049 in ladder mode (43–71)**; the count lives at byte27036 (dword6759), separate from the vector.
+- `sub_4EDA7D(vector, count, tmpSlot)` (L212096) = `resize(count)` (fill with `CGameSessionSlot` ctor).
+- Then for every i ∈ [0, count): `roomNo (byte+44) := i`, `valid (+8) := 0`, `sessionId (+68) := 0` (L212103–212115).
+
+So a fresh lobby has **slots 0..559 (or 0..1048) addressable** — an id85 push for any index in that range passes `sub_4E352E`'s bounds check. (roomNo = the slot's own index at enter.)
+
+**C→S 75 — per-strategy senders & layouts (closes §13.8 "which sender")** — the four/five senders are **per-strategy create methods**, each called from that strategy's own virtual (RTTI-verified call sites):
+
+| strategy | sender (site) | called from | wire layout (write order) |
+|----------|---------------|-------------|---------------------------|
+| **Normal** | `sub_4F3409` (L214717) | `CNormalLobbyStrategy::sub_4F3967` (vt+12) and id239 handler `sub_4EA2BC` (L207728) | `str name, str #2 (likely password), u8 a4, u8 count (= session-list size), count×u8 (per-session modes, same rule as 76), u8 a5, u32 (buffer size, = 1)` |
+| Ladder | `sub_4F165D` (L213277) | `CLadderLobbyStrategy::sub_4F18D1` | `str, str, u8, u8, u8(=12), u8, u32` |
+| Mission | `sub_4F22C1` (L213894) | `CMissionLobbyStrategy::sub_4F250F` | `str, str, u8, u8, u8(=12), u8, u8 0, u32 0` |
+| Tournament | `sub_4F3F60` (L215293) | (Tournament block, after ctor L215154) | `str, str, u8 1, u8, u8(=12), u8, u32 0` |
+| Exchange | `sub_4F0D01` (L212812/L212834) | `CExchangeLobbyStrategy::sub_4F0FC8` | main: `u8, str, str, u8, u8(=12), u8, u8`; else-branch: `u8 0, str, u8, u8(=12), u8` |
+| (square-stage) | `sub_5EE727` (L435194) | other stage | `str, str, u8 1, u8, N×u8, u8 0, u32` (Normal-shaped) |
+
+The count byte of the **Normal** layout equals the loop length (`sub_4F3384` emits exactly one byte per session), so it is self-describing. Our `ROOM_CREATE` parser assumes the **Normal** shape (pairs with `SERVER_LIST=self` flag=0).
+
+**Non-Normal success bodies (closes §11 "Room success layouts")** — all vt+16/vt+20/vt+24 of the five strategies are now dumped:
+
+| result | Normal | Ladder / Mission / Tournament | Exchange |
+|--------|--------|-------------------------------|----------|
+| **82** (vt+16) | `u16 slot, u32 sessionId, u8, u8, u8` → stage 12 | **`u16 slot, u32 sessionId, u8`** (3 fields; 62A785:=0 locally) → stage 12 | **`u8 flag, u16 slot, u32 sessionId`** (leading u8, different order; 62B5CA:=0, 62A785:=0) → flag≠0 ? **stage 16** : **stage 17** |
+| **84** (vt+20) | no reads → stage 12 (slot-found only) | no reads → stage 12 (slot-found only) | no reads → **stage 16** (slot-found only) |
+| **83** (vt+24) | reads `u8` → stage 12 (+ `sub_4E3FD9` tail) | Ladder/Tournament: **no reads** → 12; Mission: reads `u8` → 12 (+ tail) | reads `u8` → 16/17 (+ tail) |
+| **90** (vt+52) | `u16 slot, u32 sessionId` → stage 18 | `ret 4` **no-op** (no transition) | `ret 4` **no-op** |
+
+The `sub_4E3FD9` tail (`u16 slot, u8, u8` after vt+24) runs for every strategy. vt+20's slot-found condition is in the **id84 handler** (L204626), so it applies to all strategies.

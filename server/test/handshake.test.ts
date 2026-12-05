@@ -1,0 +1,1172 @@
+/**
+ * Full TCP handshake integration test — real server, real client-sim:
+ * greeting (client derives row / checks connectType+channel) → id0 →
+ * 192, 2, [67], 1, 51 with client-side stamp+crc verification (PROTOCOL.md §2, §6, §7).
+ */
+
+import { describe, expect, test } from "bun:test";
+import { loadConfig, type ServerConfig } from "../src/config.ts";
+import { Store } from "../src/db.ts";
+import { Dispatcher, registerLobbyHandlers, registerPostLoginHandlers } from "../src/dispatch.ts";
+import { startServer, type RunningServer } from "../src/net/server.ts";
+import { nullLogger } from "../src/log.ts";
+import type { Logger } from "../src/net/connection.ts";
+import { ClientSim } from "./clientSim.ts";
+import { decodeFrameD3, encodeFrameD2, peekId } from "../src/protocol/frame.ts";
+import { PayloadReader, PayloadWriter } from "../src/protocol/primitives.ts";
+
+function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const base: ServerConfig = {
+    host: "127.0.0.1",
+    port: 0,
+    channel: 34,
+    key: 0,
+    row: 0,
+    name: "",
+    sendId67: "auto",
+    serverList: "noop",
+    postLogin: "none",
+    postLobby: "none",
+    roomJoin: "none",
+    roomCreate: "none",
+    roomList: "none",
+    roomName: "Room",
+    roomLeave: "none",
+    id0TimeoutMs: 10000,
+    advertisedHost: "127.0.0.1",
+    dbPath: ":memory:",
+    logLevel: "error",
+  };
+  return { ...base, ...overrides };
+}
+
+interface Harness {
+  cfg: ServerConfig;
+  store: Store;
+  running: RunningServer;
+  stop(): void;
+}
+
+function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullLogger()): Harness {
+  const cfg = makeCfg(overrides);
+  const store = new Store(":memory:");
+  const dispatcher = new Dispatcher();
+  registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
+  registerLobbyHandlers(dispatcher, {
+    postLobby: cfg.postLobby,
+    roomJoin: cfg.roomJoin,
+    roomCreate: cfg.roomCreate,
+    roomList: cfg.roomList,
+    roomName: cfg.roomName,
+    roomLeave: cfg.roomLeave,
+  }); // §13 + §13.9/§13.10
+  const running = startServer(cfg, store, dispatcher, log);
+  cfg.port = running.port; // advertised port for SERVER_LIST=self
+  return {
+    cfg,
+    store,
+    running,
+    stop() {
+      running.close();
+      store.close();
+    },
+  };
+}
+
+async function login(
+  values: number[],
+  overrides: Partial<ServerConfig> = {},
+  log?: Logger,
+): Promise<{
+  harness: Harness;
+  client: ClientSim;
+  packets: Array<{ id: number; reader: PayloadReader }>;
+}> {
+  const harness = startHarness(overrides, log);
+  const client = new ClientSim();
+  try {
+    const greeting = await client.connect("127.0.0.1", harness.running.port);
+    expect(greeting.connectType).toBe(0);
+    expect(greeting.channel).toBe(overrides.channel ?? 34);
+    expect(greeting.name).toBe(overrides.name ?? "");
+    client.sendId0(values);
+    const packets: Array<{ id: number; reader: PayloadReader }> = [];
+    for (;;) {
+      const p = await client.nextPacket();
+      packets.push({ id: p.id, reader: p.reader });
+      if (p.id === 51) break;
+      if (packets.length > 10) throw new Error("too many login packets");
+    }
+    return { harness, client, packets };
+  } catch (e) {
+    client.close();
+    harness.stop();
+    throw e;
+  }
+}
+
+describe("greeting", () => {
+  test("client derives row=0 and validates connectType/channel", async () => {
+    const harness = startHarness();
+    const client = new ClientSim();
+    try {
+      const g = await client.connect("127.0.0.1", harness.running.port);
+      expect(g.row).toBe(0);
+      expect(g.connectType).toBe(0);
+      expect(g.channel).toBe(34);
+      expect(g.key).toBe(0);
+      expect(client.key8).toBe(0);
+      expect(client.recvSeed).toBe(43); // greeting consumed one recv increment
+      expect(client.sendSeed).toBe(40);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("login exchange", () => {
+  test("N=4 → 192, 2, 1, 51 (no 67); stamps and crc verify client-side", async () => {
+    const { harness, client, packets } = await login([0x11111111, 0x22222222, 0x33333333, 0x44444444]);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      for (const p of packets) {
+        expect(p.reader.u8()).toBe(0); // flag = 0 no-op
+      }
+      // seed bookkeeping: greeting(40→43) + 4 responses (43,46,49,52 → 55)
+      expect(client.recvSeed).toBe(43 + 4 * 3);
+      const attempts = harness.store.listLoginAttempts();
+      expect(attempts).toEqual([{ id0_count: 4, sent_id67: 0 }]);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("N=6 → 67 present between 2 and 1", async () => {
+    const { harness, client, packets } = await login([1, 2, 3, 4, 5, 6]);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 67, 1, 51]);
+      expect(harness.store.listLoginAttempts()).toEqual([{ id0_count: 6, sent_id67: 1 }]);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("N=5 + SEND_ID67=true → 67 present", async () => {
+    const { harness, client, packets } = await login([1, 2, 3, 4, 5], { sendId67: true });
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 67, 1, 51]);
+      expect(harness.store.listLoginAttempts()).toEqual([{ id0_count: 5, sent_id67: 1 }]);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("N=5 + SEND_ID67=false → no 67", async () => {
+    const { harness, client, packets } = await login([1, 2, 3, 4, 5], { sendId67: false });
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      expect(harness.store.listLoginAttempts()).toEqual([{ id0_count: 5, sent_id67: 0 }]);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("N=5 + auto (default) → no 67", async () => {
+    const { harness, client, packets } = await login([1, 2, 3, 4, 5]);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      expect(harness.store.listLoginAttempts()).toEqual([{ id0_count: 5, sent_id67: 0 }]);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("SERVER_LIST=self", () => {
+  test("id1 carries the raw multisvr list as a stream", async () => {
+    const { harness, client, packets } = await login([0, 0, 0, 0], { serverList: "self" });
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      const id1 = packets.find((p) => p.id === 1)!;
+      expect(id1.reader.u8()).toBe(1); // flag ≠ 0 → stream follows
+      const raw = id1.reader.stream();
+      // u8 count1=0, u16le count2=1, {ip4, u16le port, u8 flag}, trailing u8
+      expect(raw.length).toBe(1 + 2 + 7 + 1);
+      expect(raw[0]).toBe(0);
+      expect(raw[1]! | (raw[2]! << 8)).toBe(1);
+      expect([...raw.subarray(3, 7)]).toEqual([127, 0, 0, 1]);
+      expect(raw[7]! | (raw[8]! << 8)).toBe(harness.running.port);
+      expect(raw[9]).toBe(0);
+      expect(raw[10]).toBe(0);
+      expect(id1.reader.u8()).toBe(0); // trailing consumed as bit4-gated read
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("POST_LOGIN push (PROTOCOL.md §12.4)", () => {
+  test("id13: empty push right after 51; no client reply expected", async () => {
+    const { harness, client, packets } = await login([0, 0, 0, 0], { postLogin: "id13" });
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]); // login() stops at 51
+      const p = await client.nextPacket();
+      expect(p.id).toBe(13);
+      // Empty payload: sub_4DB6BE's flag-gated/plain u8 reads return 0 past end,
+      // so the client transitions (stage 21 → lobby 11 / square 20) without reply.
+      expect(p.reader.remaining).toBe(0);
+      // seed bookkeeping: greeting(40→43) + 4 login replies + push = 43 + 5*3
+      expect(client.recvSeed).toBe(43 + 5 * 3);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("id381: empty push; client's C→S 389 [u32] is accepted", async () => {
+    const lines: string[] = [];
+    const log: Logger = {
+      debug: (m) => lines.push(m),
+      info: (m) => lines.push(m),
+      warn: (m) => lines.push(m),
+      error: (m) => lines.push(m),
+    };
+    const { harness, client, packets } = await login([0, 0, 0, 0], { postLogin: "id381" }, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      const p = await client.nextPacket();
+      expect(p.id).toBe(381);
+      expect(p.reader.remaining).toBe(0); // handler reads nothing
+      expect(client.recvSeed).toBe(43 + 5 * 3);
+
+      // The real client answers with C→S 389 [u32 = session-list size = 0]
+      // (sub_630792 → client sends sub_662547(dword_8D1810, 0)).
+      const w = new PayloadWriter();
+      w.id(389);
+      w.u32(0);
+      const frame = encodeFrameD2(w.bytes(), client.key8, client.sendSeed);
+      client.sendRawForTest(frame);
+      await Bun.sleep(50);
+
+      expect(client.isConnected()).toBe(true);
+      expect(lines.some((l) => l.includes("389 lobbyEnter: sessionListSize=0"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("postLogin=none (default) sends nothing after 51", async () => {
+    const { harness, client } = await login([0, 0, 0, 0]);
+    try {
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("POST_LOBBY push (PROTOCOL.md §13)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  test("id73: entry sequence 314 → 64 → 297 is logged; 297 is answered with id73 [u32 0]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client, packets } = await login([0, 0, 0, 0], { postLogin: "id13", postLobby: "id73" }, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      expect((await client.nextPacket()).id).toBe(13); // POST_LOGIN push (§12.4)
+
+      // Fresh login → lobby fires 314 (once, empty), 64 [u16], then 297 (unconditional, empty).
+      client.sendPacket(314);
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+
+      const p = await client.nextPacket();
+      expect(p.id).toBe(73);
+      expect(p.reader.u32()).toBe(0); // present = 0 → sub_4374A5 stops here
+      expect(p.reader.remaining).toBe(0);
+      // greeting(40→43) + 4 login replies + id13 push + id73 push = 43 + 6*3
+      expect(client.recvSeed).toBe(43 + 6 * 3);
+
+      expect(lines.some((l) => l.includes("C→S 314 lobbyInit"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 64 lobbyPage64: index=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 297 lobbyHello297"))).toBe(true);
+      expect(lines.some((l) => l.includes("POST_LOBBY=id73 pushed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("postLobby=none (default): 297 is logged but nothing is pushed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(314);
+      client.sendPacket(297);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 297 lobbyHello297"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("C→S 79 [u16] (client sends it when session-list size > 0) is parsed and logged", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(79, (w) => w.u16(3));
+      client.sendPacket(297);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 79 lobbyPage79: index=3"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  // Full entry sequence: id13 push → 314, 64, 297 (fresh login → lobby).
+  async function enterLobby(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    return { harness, client };
+  }
+
+  test("ROOM_JOIN=success: C→S 76 is parsed and answered with 83 [u8 0, u16 0, u8 0, u8 0]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      // normal-mode join payload (§13.9): u16 roomNo, u32 sessionId, str pwd, u8 count, count×u8
+      client.sendPacket(76, (w) => {
+        w.u16(5);
+        w.u32(0x12345678);
+        w.str("pw");
+        w.u8(0);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0); // C → sub_62A5B7
+      expect(p.reader.u16()).toBe(0); // slot index (best-effort lookup)
+      expect(p.reader.u8()).toBe(0); // B → sub_62A785
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
+      expect(p.reader.remaining).toBe(0);
+      // greeting(40→43) + 4 login replies + id13 + id83 = 43 + 6*3
+      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(
+        lines.some((l) =>
+          l.includes("C→S 76 roomJoin76 (dialog): roomNo=5 sessionId=0x12345678 passwordLen=2 sessions=0"),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=success pushed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN=fail: 83 carries only [u8 2] (CantJoinRoom)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "fail" }, log);
+    try {
+      client.sendPacket(76, (w) => {
+        w.u16(9);
+        w.u32(0);
+        w.str("");
+        w.u8(0);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(2); // CantJoinRoom → message box only
+      expect(p.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=fail pushed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN=success: exchange-dialog shape (u8 1 flag before pwd) is parsed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      // sub_621479() (Exchange, mode byte128) builders write a flag byte1
+      // between sessionId and the password str (§13.8).
+      client.sendPacket(76, (w) => {
+        w.u16(2);
+        w.u32(0xabcd);
+        w.u8(1);
+        w.str("ex");
+        w.u8(1);
+        w.u8(12);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u16()).toBe(0);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.remaining).toBe(0);
+      expect(
+        lines.some((l) =>
+          l.includes("C→S 76 roomJoin76 (dialogExchange): roomNo=2 sessionId=0xabcd passwordLen=2 sessions=1 modes=[12]"),
+        ),
+      ).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN=success: exchange-invite shape (u8 0 flag, no pwd str) is parsed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      // L208003 inside the S→C 24 exchange-invite accept: u8 0, then count —
+      // no password str at all (§13.8; unreachable unless the server sends id24,
+      // parsed defensively).
+      client.sendPacket(76, (w) => {
+        w.u16(3);
+        w.u32(0x55);
+        w.u8(0);
+        w.u8(1);
+        w.u8(12);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u16()).toBe(0);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.remaining).toBe(0);
+      expect(
+        lines.some((l) =>
+          l.includes("C→S 76 roomJoin76 (inviteExchange): roomNo=3 sessionId=0x55 passwordLen=0 sessions=1 modes=[12]"),
+        ),
+      ).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("unrecognized 76 shape: warned and dropped, connection stays alive", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      // flag byte5 matches none of the three shapes (dialog throws on the
+      // bogus str length, both flag-validated variants reject the value).
+      client.sendPacket(76, (w) => {
+        w.u16(4);
+        w.u32(6);
+        w.u8(5);
+        w.u8(0);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 76 roomJoin76: unrecognized shape"))).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=success pushed"))).toBe(false);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN=none (default): 76 is logged but nothing is pushed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({}, log);
+    try {
+      client.sendPacket(76, (w) => {
+        w.u16(1);
+        w.u32(0);
+        w.str("");
+        w.u8(0);
+      });
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 76 roomJoin76 (dialog): roomNo=1"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("C→S 75 (raw log) and 77 (u8 count, count×u8, u8 mode) are parsed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({}, log);
+    try {
+      client.sendPacket(75, (w) => {
+        w.u8(1);
+        w.str("room");
+      });
+      client.sendPacket(77, (w) => {
+        w.u8(1);
+        w.u8(12);
+        w.u8(8);
+      });
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 75 roomCreate75 (raw, 7 byte(s) left)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 77 roomLeave77: sessions=[12] mode=8"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  async function enterLobby(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    return { harness, client };
+  }
+
+  // Normal-layout create (§13.10): str name, str #2, u8 a4, u8 count, count×u8, u8 a5, u32
+  function sendCreate(client: ClientSim): void {
+    client.sendPacket(75, (w) => {
+      w.str("Room1");
+      w.str("pw");
+      w.u8(1);
+      w.u8(0); // count = 0 → no mode bytes
+      w.u8(5);
+      w.u32(1);
+    });
+  }
+
+  test("ROOM_CREATE=success: Normal-layout75 is parsed and answered with 82 [u16 0, u32 1, u8 0×3]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomCreate: "success" }, log);
+    try {
+      sendCreate(client);
+      const p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(p.reader.u16()).toBe(0); // slot
+      expect(p.reader.u32()).toBe(1); // sessionId
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
+      expect(p.reader.u8()).toBe(0); // B → sub_62A785
+      expect(p.reader.u8()).toBe(0); // C → sub_62A5B7
+      expect(p.reader.remaining).toBe(0);
+      // greeting(40→43) + 4 login replies + id13 + id82 = 43 + 6*3
+      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(
+        lines.some((l) =>
+          l.includes('C→S 75 roomCreate75: name="Room1" passwordLen=2 a4=1 sessions=0 modes=[] a5=5 tail=1'),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_CREATE=success pushed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_CREATE=fail: 82 carries only [u8 2] (NoEmptySlot)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomCreate: "fail" }, log);
+    try {
+      sendCreate(client);
+      const p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(p.reader.u8()).toBe(2); // NoEmptySlot → message box only
+      expect(p.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("ROOM_CREATE=fail pushed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_CREATE=none (default): 75 is logged raw but nothing is pushed", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({}, log);
+    try {
+      sendCreate(client);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 75 roomCreate75 (raw,"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("id0 timeout: a peer that never sends id0 is closed (§10 item 2)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ id0TimeoutMs: 60 }, log);
+    const client = new ClientSim();
+    try {
+      await client.connect("127.0.0.1", harness.running.port); // greeting only — no id0
+      expect(client.isConnected()).toBe(true);
+      const deadline = Date.now() + 2000;
+      while (client.isConnected() && Date.now() < deadline) await Bun.sleep(10);
+      expect(client.isConnected()).toBe(false);
+      expect(lines.some((l) => l.includes("no id0 within 60 ms"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("peer disconnect before id0: socket close cancels the timer (no phantom timeout)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ id0TimeoutMs: 200 }, log);
+    const client = new ClientSim();
+    try {
+      await client.connect("127.0.0.1", harness.running.port); // greeting only — no id0
+      client.close(); // peer hangs up on its own before the timeout
+      await Bun.sleep(500); // well past id0TimeoutMs
+      expect(lines.some((l) => l.includes("disconnected"))).toBe(true);
+      expect(lines.some((l) => l.includes("no id0 within"))).toBe(false);
+      expect(client.isConnected()).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  // Full entry sequence through C→S 11 (the enter sequence's last step —
+  // the slot vector is sized/cleared by then, so the push is safe here).
+  async function enterLobby(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0)); // sysInfo11, flag=0 → stop
+    return { harness, client };
+  }
+
+  test("ROOM_LIST=single: entry pushes id85 slot0 with sessionId1 + ROOM_NAME", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomList: "single", roomName: "Lobby Room" }, log);
+    try {
+      const p = await client.nextPacket();
+      expect(p.id).toBe(85);
+      expect(p.reader.u16()).toBe(0); // slot index (bounds-checked by sub_4E37F7)
+      expect(p.reader.u32()).toBe(1); // sessionId (+17)
+      expect(p.reader.str()).toBe("Lobby Room"); // name (+2)
+      expect(p.reader.u8()).toBe(0); // +18 password flag → join needs no pwd dialog (L205152)
+      expect(p.reader.u8()).toBe(0); // +21
+      expect(p.reader.u8()).toBe(0); // +27
+      expect(p.reader.u16()).toBe(0); // +30 (id87 resets this to 255)
+      expect(p.reader.u8()).toBe(0); // +33
+      expect(p.reader.u8()).toBe(0); // +36
+      expect(p.reader.u8()).toBe(0); // +39
+      expect(p.reader.u8()).toBe(0); // +24
+      expect(p.reader.u32()).toBe(0); // +45
+      expect(p.reader.u8()).toBe(0); // +42
+      expect(p.reader.remaining).toBe(0);
+      // greeting(40→43) + 4 login replies + id13 + id85 = 43 + 6*3
+      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(lines.some((l) => l.includes('ROOM_LIST=single pushed id85 slot=0 name="Lobby Room"'))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_LIST=multi: entry pushes 3× id85 (slots 0..2, sessionIds 1..3, names `${ROOM_NAME} ${i}`)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomList: "multi", roomName: "Arena" }, log);
+    try {
+      for (let i = 0; i < 3; i++) {
+        const p = await client.nextPacket();
+        expect(p.id).toBe(85);
+        expect(p.reader.u16()).toBe(i); // slot
+        expect(p.reader.u32()).toBe(i + 1); // sessionId
+        expect(p.reader.str()).toBe(`Arena ${i}`);
+        expect(p.reader.u8()).toBe(0); // password flag → join needs no dialog
+        // remaining9 zero fields + trailing check
+        for (let j = 0; j < 2; j++) expect(p.reader.u8()).toBe(0);
+        expect(p.reader.u16()).toBe(0);
+        for (let j = 0; j < 3; j++) expect(p.reader.u8()).toBe(0);
+        expect(p.reader.u8()).toBe(0);
+        expect(p.reader.u32()).toBe(0);
+        expect(p.reader.u8()).toBe(0);
+        expect(p.reader.remaining).toBe(0);
+      }
+      // greeting + 4 login replies + id13 + 3×id85 = 43 + 8*3
+      expect(client.recvSeed).toBe(43 + 8 * 3);
+      expect(lines.some((l) => l.includes("ROOM_LIST=multi pushed 3× id85 slots=0..2 sessionIds=1..3"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("full loop: entry → id85 → join76 →83 →12 → leave77+156 →11 → leave12 →10", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby(
+      { roomList: "single", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    try {
+      const list = await client.nextPacket();
+      expect(list.id).toBe(85);
+      expect(list.reader.u16()).toBe(0);
+      expect(list.reader.u32()).toBe(1); // sessionId the join below reuses
+
+      // join the pushed room — roomNo/sessionId come from the slot (L205152)
+      client.sendPacket(76, (w) => {
+        w.u16(0); // roomNo (slot+44 = index at enter)
+        w.u32(1); // sessionId (slot+68 ← id85)
+        w.str(""); // no password (slot+72 = 0)
+        w.u8(0); // count = 0 sessions
+      });
+      const joined = await client.nextPacket();
+      expect(joined.id).toBe(83);
+      expect(joined.reader.u8()).toBe(0); // C
+      expect(joined.reader.u16()).toBe(0); // slot
+      expect(joined.reader.u8()).toBe(0); // B
+      expect(joined.reader.u8()).toBe(0); // A
+      expect(joined.reader.remaining).toBe(0);
+
+      // leave the room → 156 returns the client to the lobby
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const left = await client.nextPacket();
+      expect(left.id).toBe(156);
+      expect(left.reader.remaining).toBe(0);
+
+      client.sendPacket(12); // leave lobby → select-server
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 12 (S→C 83 join success)"))).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 12 → 11 (S→C 156 room leave)"))).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 10 (C→S 12 leave lobby)"))).toBe(true);
+      // greeting + 4 login replies + id13 + id85 + id83 + id156 = 43 + 8*3
+      expect(client.recvSeed).toBe(43 + 8 * 3);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_LIST=none (default): entry pushes nothing", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({}, log);
+    try {
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_LIST="))).toBe(false);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("stage-aware dispatch (PROTOCOL.md §10 item 5)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  test("evidence-based stage tracking: entry → 11, create → 12, room leave (77+156) → 11, C→S 12 → 10", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login(
+      [0, 0, 0, 0],
+      { postLogin: "id13", roomCreate: "success", roomLeave: "id156" },
+      log,
+    );
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      // still stage 1 — id13's destination (11 vs 20) is client-config-dependent
+      expect(lines.some((l) => l.includes("client stage"))).toBe(false);
+
+      client.sendPacket(314); // first entry evidence
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 1 → 11 (lobby entry (C→S 314))"))).toBe(true);
+
+      client.sendPacket(75, (w) => {
+        w.str("R");
+        w.str("");
+        w.u8(0);
+        w.u8(0);
+        w.u8(0);
+        w.u32(1);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(lines.some((l) => l.includes("client stage 11 → 12 (S→C 82 create success)"))).toBe(true);
+
+      // leave the room: C→S 77 → S→C 156 [empty] → back to lobby (§13.8, ROOM_LEAVE=id156)
+      client.sendPacket(77, (w) => {
+        w.u8(0); // session count = 0
+        w.u8(0); // mode
+      });
+      const left = await client.nextPacket();
+      expect(left.id).toBe(156);
+      expect(left.reader.remaining).toBe(0); // sub_518501 reads no fields
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 12 → 11 (S→C 156 room leave)"))).toBe(true);
+
+      client.sendPacket(12); // leave lobby → select-server
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 10 (C→S 12 leave lobby)"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("room ops are gated to stage 11: C→S 76 before entry is ignored, after entry it works", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", roomJoin: "success" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      // client still in login stage → join request must be dropped, not answered.
+      // Keep the nextPacket promise: a raced-out waiter would otherwise stay
+      // registered and swallow the eventual 83.
+      const pending = client.nextPacket();
+      client.sendPacket(76, (w) => {
+        w.u16(1);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 76 ignored: client stage 1, expected 11"))).toBe(true);
+      const early = await Promise.race([pending.then((p) => p.id), Bun.sleep(100).then(() => "silent")]);
+      expect(early).toBe("silent");
+
+      // now enter the lobby → same request is answered (same waiter receives it)
+      client.sendPacket(314);
+      client.sendPacket(297);
+      client.sendPacket(76, (w) => {
+        w.u16(1);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const p = await pending;
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("stage scopes: 77 pre-entry dropped, 388/389 dropped in-room, 77 in-room works", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login(
+      [0, 0, 0, 0],
+      { postLogin: "id13", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+
+      // stage 1 (pre-entry): leaving a room is impossible → dropped with a warn
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 77 ignored: client stage 1, expected 11/12"))).toBe(true);
+      expect(lines.some((l) => l.includes("roomLeave77"))).toBe(false);
+
+      // enter the lobby (314 → 11), then join → 12
+      client.sendPacket(314);
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 1 → 11"))).toBe(true);
+      client.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const joined = await client.nextPacket();
+      expect(joined.id).toBe(83);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 12"))).toBe(true);
+
+      // in-room (stage 12): lobby-only ids are dropped before their handlers run
+      client.sendPacket(388); // lobby global button
+      client.sendPacket(389, (w) => w.u32(0)); // lobby-enter reply
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("C→S 388 ignored: client stage 12, expected 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 389 ignored: client stage 12, expected 1"))).toBe(true);
+      expect(lines.some((l) => l.includes("lobbyBtn388"))).toBe(false);
+      expect(lines.some((l) => l.includes("lobbyEnter"))).toBe(false);
+
+      // but 77 is legal from the in-room stage → 156 → back to 11
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const left = await client.nextPacket();
+      expect(left.id).toBe(156);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 12 → 11 (S→C 156 room leave)"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_LEAVE=none (default): 77 is logged, nothing is pushed, stage unchanged", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", roomJoin: "success" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(314);
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+      await Bun.sleep(50);
+      client.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(1);
+        w.str("");
+        w.u8(0);
+      });
+      const joined = await client.nextPacket();
+      expect(joined.id).toBe(83);
+      await Bun.sleep(50);
+
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 77 roomLeave77: sessions=[] mode=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("ROOM_LEAVE="))).toBe(false);
+      expect(lines.some((l) => l.includes("client stage 12 →"))).toBe(false); // still in-room
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("protocol violations", () => {
+  test("bad stamp → server drops the connection", async () => {
+    const harness = startHarness();
+    try {
+      let closed = false;
+      const sock = await Bun.connect({
+        hostname: "127.0.0.1",
+        port: harness.running.port,
+        socket: {
+          data() {
+            /* swallow greeting */
+          },
+          close() {
+            closed = true;
+          },
+          error() {},
+        },
+      });
+      // Valid id0 shape but wrong stamp byte (expected 15 for key8=0/seed=40).
+      const w = new PayloadWriter();
+      w.id(0);
+      for (let i = 0; i < 4; i++) w.u32(i);
+      const frame = encodeFrameD2(w.bytes(), 0, 40);
+      frame[0] = 0x00;
+      sock.write(frame);
+      const deadline = Date.now() + 2000;
+      while (!closed && Date.now() < deadline) await Bun.sleep(10);
+      expect(closed).toBe(true);
+      sock.end();
+    } finally {
+      harness.stop();
+    }
+  });
+
+  test("first packet must be id0", async () => {
+    const harness = startHarness();
+    try {
+      let closed = false;
+      const sock = await Bun.connect({
+        hostname: "127.0.0.1",
+        port: harness.running.port,
+        socket: {
+          data() {},
+          close() {
+            closed = true;
+          },
+          error() {},
+        },
+      });
+      const w = new PayloadWriter();
+      w.id(192); // wrong: login expects id0 first
+      sock.write(encodeFrameD2(w.bytes(), 0, 40));
+      const deadline = Date.now() + 2000;
+      while (!closed && Date.now() < deadline) await Bun.sleep(10);
+      expect(closed).toBe(true);
+      sock.end();
+    } finally {
+      harness.stop();
+    }
+  });
+
+  test("post-login unregistered id keeps the connection alive", async () => {
+    const { harness, client } = await login([0, 0, 0, 0]);
+    try {
+      const w = new PayloadWriter();
+      w.id(999);
+      w.u8(7);
+      // reuse the sim's seeds to send a valid post-login frame
+      const frame = encodeFrameD2(w.bytes(), client.key8, client.sendSeed);
+      client.sendRawForTest(frame);
+      await Bun.sleep(50);
+      // if the server had dropped us, the next read would fail — instead read the
+      // (absent) response with a short timeout via a no-op expect on connection state
+      expect(client.isConnected()).toBe(true);
+      // and the server still accepts a well-formed unknown id: stage remains game
+      const back = await Promise.race([
+        client.nextPacket().then(() => "packet"),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});

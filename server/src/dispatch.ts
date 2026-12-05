@@ -1,0 +1,287 @@
+/**
+ * C→S packet dispatch (game stage).
+ *
+ * The full id→handler maps for the CLIENT (S→C direction) live in
+ * notes_dispatch_tables.txt; C→S field sequences in notes_cs_sequences.txt.
+ * Post-login flow is mapped in PROTOCOL.md §12 (stage machine + the first
+ * pushes after id51); register real game handlers here as more of the
+ * protocol is reverse-engineered. Unknown ids are logged at debug level.
+ *
+ * Core post-login handler: id389 (sent by the client when it enters the
+ * lobby via S→C 381 / sub_630792 — payload = one u32, the session-list
+ * size, 0 right after login; wire mask ^0x96CA5395, already unmasked by
+ * PayloadReader.u32()).
+ *
+ * Lobby entry (PROTOCOL.md §13): registerLobbyHandlers logs the enter
+ * sequence 314 → 64 → [79] → [299] → 297 (…), with POST_LOBBY=id73
+ * answering the unconditional 297 by pushing S→C 73 [u32 0].
+ *
+ * Stage scoping (§10 item 5): handlers register the clientStage values their
+ * sender can legitimately run in (see Dispatcher.register's `stages`); the
+ * entry sequence and C→S 12 are deliberately ungated — their senders span
+ * stages the tracker does not fully enumerate (§10 status).
+ */
+
+import type { PostLobbyPush, RoomCreateMode, RoomJoinMode, RoomLeaveMode, RoomListMode } from "./config.ts";
+import type { PayloadReader } from "./protocol/primitives.ts";
+import type { Connection } from "./net/connection.ts";
+import { writeId85 } from "./protocol/roomPushes.ts";
+import { parseJoin76 } from "./protocol/join76.ts";
+
+export type PacketHandler = (conn: Connection, reader: PayloadReader, raw: Uint8Array) => void;
+
+/**
+ * Stage-scoped dispatch (PROTOCOL.md §10 item 5, server half).
+ *
+ * `stages` = the clientStage values at which the client can legitimately send
+ * this id (evidence: the sender's owning stage — see the register sites).
+ * Out-of-stage packets are logged and dropped, mirroring the client's own
+ * stage-aware receive pipeline (§12.2: general table → game table → stage
+ * VT+184) on the C→S side. Ids without a scope stay ungated — their senders
+ * span stages we have not fully enumerated (entry sequence, C→S 12).
+ */
+export class Dispatcher {
+  private handlers = new Map<number, { name: string; fn: PacketHandler; stages?: readonly number[] }>();
+
+  register(id: number, name: string, fn: PacketHandler, stages?: readonly number[]): void {
+    if (this.handlers.has(id)) throw new Error(`duplicate handler for id ${id}`);
+    this.handlers.set(id, { name, fn, stages });
+  }
+
+  handle(conn: Connection, id: number, reader: PayloadReader, raw: Uint8Array): boolean {
+    const h = this.handlers.get(id);
+    if (!h) return false;
+    if (h.stages && !h.stages.includes(conn.clientStage)) {
+      conn.log.warn(
+        `${conn.ip} C→S ${id} ignored: client stage ${conn.clientStage}, expected ${h.stages.join("/")} (${reader.remaining} byte(s) left)`,
+      );
+      return true; // known id, dropped by stage scope — not "unhandled"
+    }
+    h.fn(conn, reader, raw);
+    return true;
+  }
+
+  get size(): number {
+    return this.handlers.size;
+  }
+
+  describe(): string[] {
+    return [...this.handlers.entries()].map(([id, h]) => `${id}=${h.name}`);
+  }
+}
+
+/** Handlers that are part of the mapped post-login protocol (PROTOCOL.md §12.6). */
+export function registerPostLoginHandlers(dispatcher: Dispatcher): void {
+  // scope [1]: sub_630792 (the S→C 381 handler) sets stage 11 locally, then
+  // sends 389 as the reply — our tracker is still at 1 when it arrives, and
+  // no other path emits 389 (re-pushing 381 later would need a scope review).
+  dispatcher.register(
+    389,
+    "lobbyEnter",
+    (conn, reader) => {
+      const sessionListSize = reader.u32();
+      // Client entered the lobby (S→C 381 path) and reports its session-list size.
+      conn.log.info(`${conn.ip} C→S 389 lobbyEnter: sessionListSize=${sessionListSize}`);
+      conn.setClientStage(11, "C→S 389 lobbyEnter"); // §12.6: sent on lobby entry
+    },
+    [1],
+  );
+}
+
+/**
+ * Lobby-stage (stage 11) entry handlers — PROTOCOL.md §13.
+ *
+ * On enter (CLobbyStage::sub_4EF2D0) the client fires, in code order:
+ *   314 (empty, once-flag) → 64 [u16] (once) → [79 if session-list > 0] →
+ *   [299 if mode predicates] → 297 (unconditional) → [264] → [304] → [11].
+ * A fresh login → lobby therefore sends 314, 64, 297.
+ *
+ * POST_LOBBY=id73 answers the unconditional 297 with the typed S→C 73
+ * PUserInfoResult carrying only `present = 0` (sub_4374A5 stops after the
+ * first u32 when it is 0). The 73↔297 pairing is inferred from the packet
+ * name + timing, not proven by a client-side wait (§13.2).
+ */
+export function registerLobbyHandlers(
+  dispatcher: Dispatcher,
+  opts: {
+    postLobby: PostLobbyPush;
+    roomJoin: RoomJoinMode;
+    roomCreate: RoomCreateMode;
+    roomList: RoomListMode;
+    roomName: string;
+    roomLeave: RoomLeaveMode;
+  },
+): void {
+  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave } = opts;
+  const logOnly = (id: number, name: string): void => {
+    dispatcher.register(id, name, (conn) => {
+      conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
+    });
+  };
+
+  dispatcher.register(314, "lobbyInit", (conn) => {
+    // once-flag: dword_8D61AC obj+2572 — first entry packet of a fresh session.
+    conn.log.info(`${conn.ip} C→S 314 lobbyInit (empty)`);
+    conn.setClientStage(11, "lobby entry (C→S 314)");
+  });
+  dispatcher.register(64, "lobbyPage64", (conn, reader) => {
+    // u16 page index — written with sub_720A60 (2-byte writer, sub_721480);
+    // sub_4C4798 aborts when the int value is negative, so the wire value is
+    // always a plain u16 (obj+1047, PROTOCOL.md §13.1).
+    conn.log.info(`${conn.ip} C→S 64 lobbyPage64: index=${reader.u16()}`);
+  });
+  dispatcher.register(79, "lobbyPage79", (conn, reader) => {
+    conn.log.info(`${conn.ip} C→S 79 lobbyPage79: index=${reader.u16()}`);
+  });
+  logOnly(299, "lobbyFlag299"); // mode predicates !sub_62138C ∧ sub_62136D
+  // --- room ops (PROTOCOL.md §13.8/§13.9/§13.10) ---
+  // 75 = create room. Layouts differ per strategy sender (§13.10); the
+  // success|fail modes parse the Normal shape (SERVER_LIST=self, flag=0):
+  //   str name, str #2 (likely password), u8 a4, u8 count, count×u8, u8 a5, u32
+  // (count == loop length: sub_4F3384 emits one byte per session).
+  dispatcher.register(
+    75,
+    "roomCreate75",
+    (conn, reader) => {
+      if (roomCreate === "none") {
+        conn.log.info(`${conn.ip} C→S 75 roomCreate75 (raw, ${reader.remaining} byte(s) left)`);
+        return;
+      }
+      const name = reader.str();
+      const password = reader.str();
+      const a4 = reader.u8();
+      const count = reader.u8();
+      const modes: number[] = [];
+      for (let i = 0; i < count; i++) modes.push(reader.u8());
+      const a5 = reader.u8();
+      const tail = reader.u32();
+      conn.log.info(
+        `${conn.ip} C→S 75 roomCreate75: name="${name}" passwordLen=${password.length} a4=${a4} ` +
+          `sessions=${count} modes=[${modes.join(",")}] a5=${a5} tail=${tail}`,
+      );
+      if (roomCreate === "success") {
+        // S→C 82 code0 → Normal strategy vt+16: u16 slot, u32 sessionId, u8 A, u8 B, u8 C (§13.9/§13.10).
+        conn.sendPacket(82, (w) => {
+          w.u16(0); // slot index
+          w.u32(1); // sessionId (constant; no slot table yet)
+          w.u8(0); // A → sub_62B5CA
+          w.u8(0); // B → sub_62A785
+          w.u8(0); // C → sub_62A5B7
+        });
+        conn.log.info(`${conn.ip} ROOM_CREATE=success pushed (sendSeed=${conn.sendSeed})`);
+        conn.setClientStage(12, "S→C 82 create success"); // Normal vt+16 → sub_62F96A(…,12)
+      } else if (roomCreate === "fail") {
+        conn.sendPacket(82, (w) => w.u8(2)); // 2 = NoEmptySlot → message box only
+        conn.log.info(`${conn.ip} ROOM_CREATE=fail pushed (sendSeed=${conn.sendSeed})`);
+      }
+    },
+    [11], // create UI lives on CLobbyStage's room list (stage 11)
+  );
+  // 76 = join room — normal mode (§13.9): u16 roomNo, u32 sessionId,
+  // str password, u8 count, count×u8 session-mode bytes. Mode 128 inserts
+  // one u8 after the sessionId and is not what SERVER_LIST=self advertises.
+  // 76 has three client-side shapes (§13.8) — parse adaptively from the raw
+  // payload (normal dialog / exchange dialog / exchange invite-accept); a
+  // payload matching nothing is warned about and dropped, connection intact.
+  dispatcher.register(
+    76,
+    "roomJoin76",
+    (conn, _reader, raw) => {
+      const join = parseJoin76(raw);
+      if (!join) {
+        conn.log.warn(
+          `${conn.ip} C→S 76 roomJoin76: unrecognized shape (${raw.length} byte(s) payload) — ignored`,
+        );
+        return;
+      }
+      const { shape, roomNo, sessionId, password, count, modes } = join;
+      conn.log.info(
+        `${conn.ip} C→S 76 roomJoin76 (${shape}): roomNo=${roomNo} sessionId=0x${sessionId.toString(16)} ` +
+          `passwordLen=${password.length} sessions=${count} modes=[${modes.join(",")}]`,
+      );
+      if (roomJoin === "success") {
+        // S→C 83 code0 → strategy vt+24: u8 C, u16 slot, u8 B, u8 A (§13.9).
+        // The slot lookup in sub_4E3FD9 is best-effort, so zeros are valid and
+        // the client still transitions to stage 12.
+        conn.sendPacket(83, (w) => {
+          w.u8(0); // C → sub_62A5B7
+          w.u16(0); // slot index
+          w.u8(0); // B → sub_62A785 (room type)
+          w.u8(0); // A → sub_62B5CA
+        });
+        conn.log.info(`${conn.ip} ROOM_JOIN=success pushed (sendSeed=${conn.sendSeed})`);
+        conn.setClientStage(12, "S→C 83 join success"); // Normal vt+24 → sub_62F96A(…,12)
+      } else if (roomJoin === "fail") {
+        conn.sendPacket(83, (w) => w.u8(2)); // 2 = CantJoinRoom → message box only
+        conn.log.info(`${conn.ip} ROOM_JOIN=fail pushed (sendSeed=${conn.sendSeed})`);
+      }
+    },
+    [11], // join reads the lobby's slot vector (L205152) — only valid from the list view
+  );
+  // 77 = leave room: u8 count, count×u8, u8 mode (§13.8). Sent from the
+  // in-room stage (stage 12) or the lobby's room mode (11); the sender shares
+  // CLobbyStage's +7342/+7667 guard fields. With ROOM_LEAVE=id156 the server
+  // answers with S→C 156 [empty] — the CGameStage table routes it to
+  // sub_518501, which does sub_62F96A(11) (Normal; 20 if sub_6214E5) and
+  // returns the client to the lobby (§13.8: pairing inferred by elimination —
+  // it is the only in-room-stage entry that sets stage 11).
+  dispatcher.register(
+    77,
+    "roomLeave77",
+    (conn, reader) => {
+      const count = reader.u8();
+      const sessions: number[] = [];
+      for (let i = 0; i < count; i++) sessions.push(reader.u8());
+      const mode = reader.u8();
+      conn.log.info(
+        `${conn.ip} C→S 77 roomLeave77: sessions=[${sessions.join(",")}] mode=${mode}`,
+      );
+      if (roomLeave === "id156") {
+        conn.sendPacket(156); // empty body — sub_518501 reads no fields
+        conn.log.info(`${conn.ip} ROOM_LEAVE=id156 pushed (sendSeed=${conn.sendSeed})`);
+        conn.setClientStage(11, "S→C 156 room leave"); // sub_518501 → sub_62F96A(11) (Normal path)
+      }
+    },
+    [11, 12],
+  );
+  dispatcher.register(297, "lobbyHello297", (conn) => {
+    conn.log.info(`${conn.ip} C→S 297 lobbyHello297 (empty)`);
+    conn.setClientStage(11, "lobby entry (C→S 297)"); // fires on every enter (314 is once-only)
+    if (postLobby === "id73") {
+      conn.sendPacket(73, (w) => w.u32(0)); // present = 0 → client reads nothing else
+      conn.log.info(`${conn.ip} POST_LOBBY=id73 pushed (sendSeed=${conn.sendSeed})`);
+    }
+  });
+  logOnly(264, "lobbyFlag264"); // flag14 ∧ sub_62132B()==79 ∧ session
+  logOnly(304, "lobbyFlag304"); // config bit1 ∧ sub_6769F0(i) ∈ 7..10
+  dispatcher.register(11, "sysInfo11", (conn, reader) => {
+    // flag5-gated report: u8 flag → (flag=1: 5×str + u32 len + u32 ms; flag=0: stop).
+    conn.log.info(`${conn.ip} C→S 11 sysInfo11: flag=${reader.u8()} remaining=${reader.remaining}`);
+    // Last step of the enter sequence: the slot vector (§13.10) has been
+    // resized and cleared by then, so a room-list push is safe here. The
+    // client fills slot[idx] via sub_4E37F7 (u16 idx → bounds check →
+    // sub_4E3583 → VT+392 refresh) — the valid flag (+8) is set client-side,
+    // not on the wire. Builders live in protocol/roomPushes.ts (§13.7).
+    if (roomList === "single") {
+      conn.sendPacket(85, (w) => writeId85(w, 0, 1, roomName));
+      conn.log.info(`${conn.ip} ROOM_LIST=single pushed id85 slot=0 name="${roomName}" (sendSeed=${conn.sendSeed})`);
+    } else if (roomList === "multi") {
+      for (let i = 0; i < 3; i++) {
+        conn.sendPacket(85, (w) => writeId85(w, i, i + 1, `${roomName} ${i}`));
+      }
+      conn.log.info(
+        `${conn.ip} ROOM_LIST=multi pushed 3× id85 slots=0..2 sessionIds=1..3 (sendSeed=${conn.sendSeed})`,
+      );
+    }
+  });
+  // 388 = lobby global-button command (CGlobalButtonDlg cmd 6003 → stage
+  // VT+248, §13.4) — sent only from CLobbyStage::sub_4E4E45 (stage 11).
+  dispatcher.register(388, "lobbyBtn388", (conn) => {
+    conn.log.info(`${conn.ip} C→S 388 lobbyBtn388 (empty)`);
+  }, [11]);
+  dispatcher.register(12, "lobbyLeave12", (conn) => {
+    // Leave lobby → client goes to select-server (stage 10), paired with a 389 (§13.4).
+    conn.log.info(`${conn.ip} C→S 12 lobbyLeave12 (empty)`);
+    conn.setClientStage(10, "C→S 12 leave lobby");
+  });
+}
