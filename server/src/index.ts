@@ -9,11 +9,15 @@ import { Store } from "./db.ts";
 import { Dispatcher, registerLobbyHandlers, registerPostLoginHandlers } from "./dispatch.ts";
 import { startServer } from "./net/server.ts";
 import { makeLogger } from "./log.ts";
+import { RoomRegistry } from "./rooms.ts";
+import type { Connection } from "./net/connection.ts";
 
 const cfg = loadConfig();
 const log = makeLogger(cfg.logLevel);
 const store = new Store(cfg.dbPath);
 const dispatcher = new Dispatcher();
+const rooms = new RoomRegistry();
+const peers = new Set<Connection>();
 
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
@@ -25,11 +29,13 @@ registerLobbyHandlers(dispatcher, {
   roomList: cfg.roomList,
   roomName: cfg.roomName,
   roomLeave: cfg.roomLeave,
+  rooms,
+  peers,
 });
 // Further game-stage handlers get registered here as the protocol is mapped
 // (see notes_dispatch_tables.txt / notes_cs_sequences.txt).
 
-const running = startServer(cfg, store, dispatcher, log);
+const running = startServer(cfg, store, dispatcher, log, { peers, rooms });
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +

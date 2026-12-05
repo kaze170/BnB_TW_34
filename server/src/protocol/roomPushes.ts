@@ -21,11 +21,17 @@
 import type { PayloadWriter } from "./primitives.ts";
 
 /** S→C 85 — full slot update. All non-core fields default to 0. */
-export function writeId85(w: PayloadWriter, slot: number, sessionId: number, name: string): void {
+export function writeId85(
+  w: PayloadWriter,
+  slot: number,
+  sessionId: number,
+  name: string,
+  hasPassword = false,
+): void {
   w.u16(slot);
   w.u32(sessionId);
   w.str(name);
-  w.u8(0); // +18 has-password flag → 0: join needs no password dialog (L205152)
+  w.u8(hasPassword ? 1 : 0); // +18 has-password flag → ≠0: join opens the pwd dialog (L205152)
   w.u8(0); // +21
   w.u8(0); // +27 (id87 hard-resets this to 0 as well)
   w.u16(0); // +30 (id87 hard-resets this to 255; join never reads it)

@@ -20,24 +20,33 @@
  *                        id73   → answer 297 with S→C 73 PUserInfoResult [u32 present=0]
  *   ROOM_JOIN           none | success | fail              (default none — see PROTOCOL.md §13.9)
  *                        none     → C→S 76 (join room) is only logged
- *                        success  → answer 76 with S→C 83 [u8 0, u16 slot=0, u8 0, u8 0] → client → stage 12
+ *                        success  → VALIDATED answer: roomNo (=slot) must exist in the
+ *                                 registry and a password room must match → 83
+ *                                 [u8 0, u16 slot, u8 0, u8 0] → client → stage 12;
+ *                                 otherwise 83 [u8 2] CantJoinRoom (stage unchanged)
  *                        fail     → answer 76 with S→C 83 [u8 2] (CantJoinRoom), client stays in lobby
  *   ROOM_CREATE         none | success | fail              (default none — see PROTOCOL.md §13.10)
  *                        none     → C→S 75 (create room, Normal layout) is only logged (raw)
- *                        success  → answer 75 with S→C 82 [u16 0, u32 sessionId, u8 0, u8 0, u8 0] → client → stage 12
+ *                        success  → register the room (lowest free slot 0..559, monotonic
+ *                                 sessionId; password = 2nd str) → S→C 82 [u16 slot,
+ *                                 u32 sessionId, u8 0×3] → client → stage 12; with
+ *                                 ROOM_LIST≠none the new slot is broadcast as id85 to
+ *                                 lobby peers; vector full → 82 [u8 2] NoEmptySlot
  *                        fail     → answer 75 with S→C 82 [u8 2] (NoEmptySlot), client stays in lobby
  *   ROOM_LIST           none | single | multi              (default none — see PROTOCOL.md §13.7)
- *                        none   → no room-list pushes
- *                        single → after each lobby entry (C→S 11) push one S→C 85 filling
- *                                 slot 0: [u16 0, u32 sessionId, str ROOM_NAME, 10×zero fields]
- *                                 (valid flag is set client-side by the fill handler)
- *                        multi  → same trigger, three S→C 85 pushes: slots 0..2,
- *                                 sessionIds 1..3, names `${ROOM_NAME} ${i}`
- *   ROOM_NAME           room-name base for ROOM_LIST pushes (default "Room")
+ *                        none   → no room-list pushes at all (rooms still register on create)
+ *                        single → seed size1: on the first lobby entry (C→S 11) create a
+ *                                 seed room slot 0 named ROOM_NAME (open, pwd flag 0)
+ *                        multi  → seed size 3: slots 0..2 named `${ROOM_NAME} ${slot}`
+ *                        (both: every entry then pushes S→C 85 for EVERY known room —
+ *                         seed order first, +18 pwd flag = 1 for password rooms)
+ *   ROOM_NAME           room-name base for ROOM_LIST seeds (default "Room")
  *                        single uses it verbatim; multi appends ` 0`/` 1`/` 2`
  *   ROOM_LEAVE          none | id156                      (default none — see PROTOCOL.md §13.8)
  *                        none   → C→S 77 (leave room) is only logged; clientStage stays as-is
- *                        id156  → answer 77 with S→C 156 [empty] → client returns to lobby
+ *                        id156  → vacate the connection's room membership (room deleted
+ *                                 when the last member leaves; disconnects vacate too),
+ *                                 answer 77 with S→C 156 [empty] → client returns to lobby
  *                                 (CGameStage table → sub_518501 → sub_62F96A(11); pairing
  *                                  with 77 is inferred, §13.8) → tracker sets stage 11
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)

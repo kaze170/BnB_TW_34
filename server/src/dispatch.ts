@@ -25,6 +25,7 @@
 import type { PostLobbyPush, RoomCreateMode, RoomJoinMode, RoomLeaveMode, RoomListMode } from "./config.ts";
 import type { PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
+import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85 } from "./protocol/roomPushes.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 
@@ -110,13 +111,34 @@ export function registerLobbyHandlers(
     roomList: RoomListMode;
     roomName: string;
     roomLeave: RoomLeaveMode;
+    /** Server-side room state (§13.7) — one registry per harness/server. */
+    rooms: RoomRegistry;
+    /** Live connections for id85 create broadcasts (optional). */
+    peers?: Set<Connection>;
   },
 ): void {
-  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave } = opts;
+  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, rooms, peers } = opts;
   const logOnly = (id: number, name: string): void => {
     dispatcher.register(id, name, (conn) => {
       conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
     });
+  };
+  // Announce a newly created room to every other lobby-stage connection
+  // (id85 = full slot update, §13.7). ROOM_LIST=none means no 85 traffic at
+  // all — creation still registers, peers just don't hear about it live.
+  const broadcastRoom = (room: Room, except: Connection): void => {
+    if (roomList === "none" || !peers) return;
+    let n = 0;
+    for (const c of peers) {
+      if (c === except || c.clientStage !== 11) continue;
+      c.sendPacket(85, (w) =>
+        writeId85(w, room.slot, room.sessionId, room.name, room.password !== ""),
+      );
+      n += 1;
+    }
+    if (n > 0) {
+      except.log.info(`${except.ip} ROOM_CREATE broadcast id85 slot=${room.slot} to ${n} lobby peer(s)`);
+    }
   };
 
   dispatcher.register(314, "lobbyInit", (conn) => {
@@ -161,15 +183,27 @@ export function registerLobbyHandlers(
       );
       if (roomCreate === "success") {
         // S→C 82 code0 → Normal strategy vt+16: u16 slot, u32 sessionId, u8 A, u8 B, u8 C (§13.9/§13.10).
+        // Slot + sessionId come from the registry (lowest free slot, monotonic id).
+        const room = rooms.create(name, password);
+        if (!room) {
+          conn.sendPacket(82, (w) => w.u8(2)); // vector full → NoEmptySlot
+          conn.log.info(`${conn.ip} ROOM_CREATE=success rejected: slot vector full (sendSeed=${conn.sendSeed})`);
+          return;
+        }
         conn.sendPacket(82, (w) => {
-          w.u16(0); // slot index
-          w.u32(1); // sessionId (constant; no slot table yet)
+          w.u16(room.slot); // slot index (registry)
+          w.u32(room.sessionId);
           w.u8(0); // A → sub_62B5CA
           w.u8(0); // B → sub_62A785
           w.u8(0); // C → sub_62A5B7
         });
-        conn.log.info(`${conn.ip} ROOM_CREATE=success pushed (sendSeed=${conn.sendSeed})`);
+        conn.log.info(
+          `${conn.ip} ROOM_CREATE=success pushed slot=${room.slot} sessionId=${room.sessionId} (sendSeed=${conn.sendSeed})`,
+        );
         conn.setClientStage(12, "S→C 82 create success"); // Normal vt+16 → sub_62F96A(…,12)
+        room.members.add(conn);
+        conn.inRoomSlot = room.slot;
+        broadcastRoom(room, conn);
       } else if (roomCreate === "fail") {
         conn.sendPacket(82, (w) => w.u8(2)); // 2 = NoEmptySlot → message box only
         conn.log.info(`${conn.ip} ROOM_CREATE=fail pushed (sendSeed=${conn.sendSeed})`);
@@ -200,17 +234,37 @@ export function registerLobbyHandlers(
           `passwordLen=${password.length} sessions=${count} modes=[${modes.join(",")}]`,
       );
       if (roomJoin === "success") {
+        // Validated answer: roomNo = slot must exist (§13.10), and a
+        // password-protected room only accepts the right password —
+        // otherwise 83 [u8 2] CantJoinRoom (message box, stage unchanged).
+        const room = rooms.get(join.roomNo);
+        if (!room) {
+          conn.sendPacket(83, (w) => w.u8(2));
+          conn.log.info(
+            `${conn.ip} ROOM_JOIN=success rejected: no room at slot ${join.roomNo} (sendSeed=${conn.sendSeed})`,
+          );
+          return;
+        }
+        if (room.password !== "" && room.password !== join.password) {
+          conn.sendPacket(83, (w) => w.u8(2));
+          conn.log.info(
+            `${conn.ip} ROOM_JOIN=success rejected: password mismatch at slot ${room.slot} (sendSeed=${conn.sendSeed})`,
+          );
+          return;
+        }
         // S→C 83 code0 → strategy vt+24: u8 C, u16 slot, u8 B, u8 A (§13.9).
         // The slot lookup in sub_4E3FD9 is best-effort, so zeros are valid and
         // the client still transitions to stage 12.
         conn.sendPacket(83, (w) => {
           w.u8(0); // C → sub_62A5B7
-          w.u16(0); // slot index
+          w.u16(room.slot); // slot index (registry)
           w.u8(0); // B → sub_62A785 (room type)
           w.u8(0); // A → sub_62B5CA
         });
-        conn.log.info(`${conn.ip} ROOM_JOIN=success pushed (sendSeed=${conn.sendSeed})`);
+        conn.log.info(`${conn.ip} ROOM_JOIN=success pushed slot=${room.slot} (sendSeed=${conn.sendSeed})`);
         conn.setClientStage(12, "S→C 83 join success"); // Normal vt+24 → sub_62F96A(…,12)
+        room.members.add(conn);
+        conn.inRoomSlot = room.slot;
       } else if (roomJoin === "fail") {
         conn.sendPacket(83, (w) => w.u8(2)); // 2 = CantJoinRoom → message box only
         conn.log.info(`${conn.ip} ROOM_JOIN=fail pushed (sendSeed=${conn.sendSeed})`);
@@ -237,6 +291,7 @@ export function registerLobbyHandlers(
         `${conn.ip} C→S 77 roomLeave77: sessions=[${sessions.join(",")}] mode=${mode}`,
       );
       if (roomLeave === "id156") {
+        rooms.vacate(conn); // drop membership; room deleted when the last member leaves
         conn.sendPacket(156); // empty body — sub_518501 reads no fields
         conn.log.info(`${conn.ip} ROOM_LEAVE=id156 pushed (sendSeed=${conn.sendSeed})`);
         conn.setClientStage(11, "S→C 156 room leave"); // sub_518501 → sub_62F96A(11) (Normal path)
@@ -262,16 +317,20 @@ export function registerLobbyHandlers(
     // client fills slot[idx] via sub_4E37F7 (u16 idx → bounds check →
     // sub_4E3583 → VT+392 refresh) — the valid flag (+8) is set client-side,
     // not on the wire. Builders live in protocol/roomPushes.ts (§13.7).
-    if (roomList === "single") {
-      conn.sendPacket(85, (w) => writeId85(w, 0, 1, roomName));
-      conn.log.info(`${conn.ip} ROOM_LIST=single pushed id85 slot=0 name="${roomName}" (sendSeed=${conn.sendSeed})`);
-    } else if (roomList === "multi") {
-      for (let i = 0; i < 3; i++) {
-        conn.sendPacket(85, (w) => writeId85(w, i, i + 1, `${roomName} ${i}`));
+    if (roomList !== "none") {
+      // Seed on first entry (idempotent — created rooms keep their names),
+      // then list EVERY known room: the knob sets the initial seed size
+      // (single=1, multi=3), not a push cap (§13.7).
+      rooms.seed(roomList, roomName);
+      for (const room of rooms.list()) {
+        conn.sendPacket(85, (w) =>
+          writeId85(w, room.slot, room.sessionId, room.name, room.password !== ""),
+        );
+        conn.log.info(
+          `${conn.ip} ROOM_LIST=${roomList} pushed id85 slot=${room.slot} sessionId=${room.sessionId} ` +
+            `name="${room.name}" (sendSeed=${conn.sendSeed})`,
+        );
       }
-      conn.log.info(
-        `${conn.ip} ROOM_LIST=multi pushed 3× id85 slots=0..2 sessionIds=1..3 (sendSeed=${conn.sendSeed})`,
-      );
     }
   });
   // 388 = lobby global-button command (CGlobalButtonDlg cmd 6003 → stage

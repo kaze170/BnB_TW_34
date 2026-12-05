@@ -64,6 +64,12 @@ export class Connection {
    * is what proves stage 11.
    */
   clientStage = 1;
+  /**
+   * Slot of the room this connection is in (RoomRegistry, §13.7), or null.
+   * Set by C→S 75/76 success, cleared by C→S 77 (ROOM_LEAVE=id156) and by
+   * the server's disconnect hook (registry.vacate).
+   */
+  inRoomSlot: number | null = null;
 
   private recvBuf = new Uint8Array(0);
   private closed = false;

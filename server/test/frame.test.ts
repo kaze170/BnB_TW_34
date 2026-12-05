@@ -193,6 +193,28 @@ describe("slot-list push builders (PROTOCOL.md §13.7)", () => {
     expect(r.remaining).toBe(0);
   });
 
+  test("id85 has-password flag (+18) toggles with the 5th builder argument", () => {
+    const w = new PayloadWriter();
+    w.id(85);
+    writeId85(w, 9, 4, "Sec", true);
+    const r = new PayloadReader(w.bytes());
+    expect(r.id()).toBe(85);
+    expect(r.u16()).toBe(9);
+    expect(r.u32()).toBe(4);
+    expect(r.str()).toBe("Sec");
+    expect(r.u8()).toBe(1); // +18 → join opens the password dialog (L205152)
+    expect(r.u8()).toBe(0); // +21 … remaining zero fields
+    expect(r.u8()).toBe(0);
+    expect(r.u16()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u32()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.remaining).toBe(0);
+  });
+
   test("id87 round-trip: 6×u8 between str and u32 in code order (+18,+21,+33,+36,+39,+24)", () => {
     const w = new PayloadWriter();
     w.id(87);
