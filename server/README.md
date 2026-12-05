@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 117 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 121 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -98,6 +98,17 @@ Configuration (environment variables, see `src/config.ts`):
   NotValidRoomInfo; `none` logs only. Seat presence mirrors registry membership;
   the remaining seat fields and the trailing u32 are unnamed in the binary (pushed
   as 0), and player names are game-logic layer (pushed empty).
+- **state-sync + click-query absorb** (round I, §13.4): **C→S 73** and **C→S 80**
+  `[u8 count, count×u8]` carry the client's per-room 3-bit local states
+  (`sub_676E91` = value & 7; 80 uses the `sub_4E865F` 12-substitution and is
+  lobby-only → gate `[11]`) — they fire before stage changes (entry, lobby/room
+  leave →12, shop, exit-confirm); **C→S 66** `[str, u8 type(, u8 idx)]` is the
+  click-query behind the room-detail seat row (type 0 = user, type 1 = session
+  + index). All three are **absorb-only** (parse + validate + log; no evidenced
+  response — the profile reply for 66 is not in the binary), malformed shapes
+  warn without dropping the connection. This round also corrected §13.4: the
+  leave flow pairs 12 with **73**, not 389 (389's only sender is the S→C 381
+  handler `sub_630792`).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -152,3 +163,10 @@ Configuration (environment variables, see `src/config.ts`):
   semantics remain unnamed in the binary.
 - Account credential packet (the accounts table + `verifyAccount` are ready to be wired;
   login currently records attempts with `ok=true` only).
+- **Click/profile pairing**: C→S 66 is absorbed, but no client-side wait or
+  handler ties it to a response — if a real-server capture shows the answer
+  (likely typed S→C 73 `PUserInfoResult`), wire it behind a knob.
+- **Slot-stage side-protocol**: the in-room client also builds C→S 85–104
+  (`CSlotStage`/`CPrepareStage` family, 200 ms `sub_661042`) — senders and
+  bodies are inventoried in `notes_c2s_census.txt` but not yet mapped or
+  absorbed.

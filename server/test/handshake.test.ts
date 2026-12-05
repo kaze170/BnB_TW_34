@@ -1712,6 +1712,121 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       harness.stop();
     }
   });
+
+  // — round I: state-sync + click-query (C→S 66/73/80, §13.4) ————————————
+  // 73/80 = `u8 count, count×u8` per-room state arrays (sub_4DBD68 /
+  // CNormalLobbyStrategy::sub_4F2D3A); 66 = `str, u8 type [, u8 idx]` click
+  // (room-detail seat / session row). Absorb-only — no evidenced response.
+
+  test("userQuery66: user and session click shapes parse, answer nothing", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      c.sendPacket(66, (w) => {
+        w.str("Alice"); // room-detail seat / game-id row (type 0)
+        w.u8(0);
+      });
+      c.sendPacket(66, (w) => {
+        w.str("Room"); // session click (type 1) carries the row index
+        w.u8(1);
+        w.u8(3);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes('C→S 66 userQuery66: target="Alice" type=0'))).toBe(true);
+      expect(lines.some((l) => l.includes('C→S 66 userQuery66: target="Room" type=1 idx=3'))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // profile response not evidenced → nothing pushed
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("roomStateSync73: state array logged, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      c.sendPacket(73, (w) => {
+        w.u8(3);
+        w.u8(5);
+        w.u8(12); // the sub_4E865F substitution value rides along
+        w.u8(7);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 73 roomStateSync73: count=3 states=[5,12,7]"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("roomStateSync73 malformed: warn + drop, connection stays alive", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      c.sendPacket(73, (w) => {
+        w.u8(9); // claims nine states, provides one — reader overruns
+        w.u8(1);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 73 roomStateSync73: malformed"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("roomStateSync80: stage-gated [11] — dropped at stage 1, logged at 11", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13" }, log);
+    try {
+      expect((await client.nextPacket()).id).toBe(13);
+      client.sendPacket(80, (w) => {
+        w.u8(1);
+        w.u8(0);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 80 ignored: client stage 1"))).toBe(true);
+      // enter the lobby (314 flips the tracker to 11) → same packet is absorbed
+      client.sendPacket(314);
+      client.sendPacket(64, (w) => w.u16(0));
+      client.sendPacket(297);
+      client.sendPacket(80, (w) => {
+        w.u8(2);
+        w.u8(0);
+        w.u8(12);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 80 roomStateSync80: count=2 states=[0,12]"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("full loop: entry → id85 → join76 →83 →12 → leave77+156 →11 → leave12 →10", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby(

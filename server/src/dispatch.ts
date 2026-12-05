@@ -18,8 +18,9 @@
  *
  * Stage scoping (§10 item 5): handlers register the clientStage values their
  * sender can legitimately run in (see Dispatcher.register's `stages`); the
- * entry sequence and C→S 12 are deliberately ungated — their senders span
- * stages the tracker does not fully enumerate (§10 status).
+ * entry sequence, C→S 12, and the round-I state-sync/click ids 73/66 are
+ * deliberately ungated — their senders span stages the tracker does not fully
+ * enumerate (§10 status; senders inventoried in notes_c2s_census.txt).
  */
 
 import type {
@@ -31,7 +32,7 @@ import type {
   RoomListMode,
   RoomQuickJoinMode,
 } from "./config.ts";
-import type { PayloadReader } from "./protocol/primitives.ts";
+import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
@@ -111,7 +112,7 @@ export function createRoomNotifier(
  * Out-of-stage packets are logged and dropped, mirroring the client's own
  * stage-aware receive pipeline (§12.2: general table → game table → stage
  * VT+184) on the C→S side. Ids without a scope stay ungated — their senders
- * span stages we have not fully enumerated (entry sequence, C→S 12).
+ * span stages we have not fully enumerated (entry sequence, C→S 12, C→S 73/66).
  */
 export class Dispatcher {
   private handlers = new Map<number, { name: string; fn: PacketHandler; stages?: readonly number[] }>();
@@ -523,8 +524,86 @@ export function registerLobbyHandlers(
     conn.log.info(`${conn.ip} C→S 388 lobbyBtn388 (empty)`);
   }, [11]);
   dispatcher.register(12, "lobbyLeave12", (conn) => {
-    // Leave lobby → client goes to select-server (stage 10), paired with a 389 (§13.4).
+    // Leave lobby → client goes to select-server (stage 10), preceded by
+    // C→S 73 on the lobby/room leave paths (§13.4; round-I correction — an
+    // earlier note paired 12 with 389).
     conn.log.info(`${conn.ip} C→S 12 lobbyLeave12 (empty)`);
     conn.setClientStage(10, "C→S 12 leave lobby");
+  });
+
+  // --- round I: state-sync + click-query (PROTOCOL.md §13.4) ---
+  // Absorb-only handlers: parse + validate + log, no evidenced response.
+  // PayloadReader throws PayloadError on overrun — an uncaught throw would
+  // hit Connection.feed's catch and drop the socket, so each handler wraps
+  // its shape attempt and warns instead (same policy as the76 parser).
+
+  // C→S 73 = sub_4DBD68 (L195318): `u8 count, count×u8` — the client's
+  // per-room 3-bit local states (sub_676E91 = value & 7), pushed before
+  // stage changes: lobby entry sub_630792 (then389), lobby leave sub_4E325D
+  // and room leave sub_4CE82E (each then12), shop enter sub_584313, exit
+  // confirm. S→C 73 is the unrelated POST_LOBBY PUserInfoResult (§13.2).
+  // Callers skip the packet when the session list is empty.
+  dispatcher.register(73, "roomStateSync73", (conn, reader) => {
+    try {
+      const count = reader.u8();
+      const states: number[] = [];
+      for (let i = 0; i < count; i++) states.push(reader.u8());
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 73 roomStateSync73: count=${count} states=[${states.join(",")}]`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 73 roomStateSync73: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  });
+
+  // C→S 80 = CNormalLobbyStrategy::sub_4F2D3A (L214396): same array as 73
+  // but with sub_4E865F's 12-substitution (record non-empty ∧ mode 128);
+  // strategy vtable method → lobby only.
+  dispatcher.register(
+    80,
+    "roomStateSync80",
+    (conn, reader) => {
+      try {
+        const count = reader.u8();
+        const states: number[] = [];
+        for (let i = 0; i < count; i++) states.push(reader.u8());
+        if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+        conn.log.info(`${conn.ip} C→S 80 roomStateSync80: count=${count} states=[${states.join(",")}]`);
+      } catch (e) {
+        if (e instanceof PayloadError) {
+          conn.log.warn(`${conn.ip} C→S 80 roomStateSync80: malformed (${e.message})`);
+          return;
+        }
+        throw e;
+      }
+    },
+    [11],
+  );
+
+  // C→S 66 = name/session click, nine senders: `str, u8 type [, u8 idx]`
+  // (round I). type 0 = user click — room-detail seat
+  // (CRoomDetailInfoDialog::sub_49473C L136098), game-id list row
+  // (CGameIdListDlg::sub_46F6DF), couple-propose button; type 1 = session
+  // click + index (CStage::sub_4DE34D/sub_4DE3F0, which also push C→S 305).
+  // The profile response is NOT evidenced — absorb only (§13.4/README).
+  dispatcher.register(66, "userQuery66", (conn, reader) => {
+    try {
+      const target = reader.str();
+      const type = reader.u8();
+      const idx = reader.remaining > 0 ? reader.u8() : undefined;
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(
+        `${conn.ip} C→S 66 userQuery66: target="${target}" type=${type}` + (idx !== undefined ? ` idx=${idx}` : ""),
+      );
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 66 userQuery66: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
   });
 }

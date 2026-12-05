@@ -369,7 +369,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 117 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 121 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -492,6 +492,11 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
 - `dword_8D61AC` = the **`CUserMap` singleton** (`TSingleton`, ctor L175424); its once-flags are zeroed with it (`sub_4C496C`, L175179 — reset path), so **314/64 fire on the first lobby entry of each CUserMap lifetime** (every fresh session).
 - Fresh login → lobby with default config: the client sends **314, 64, 297** (79 skipped as above; 299/264/304/11 are mode/config dependent).
 - All entry sends are fire-and-forget — the client never waits for a reply to any of them.
+- **Second 314 trigger (round I)**: the guild-mark push **S→C 353** (broadcast
+  listener `sub_59A573` → `sub_596A60`, L365209: `u8 code`; code 0 → `u32 mark,
+  u8 idx` → `sub_606E15` mark-store update → the client **re-sends 314**,
+  L365330/L365488; nonzero codes → guild boxes) — 314 is not lobby-entry-only,
+  which is part of why the entry ids stay ungated (§10 status).
 
 ### 13.2 What the server should push
 
@@ -529,10 +534,14 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | id | payload | trigger | site |
 |----|---------|---------|------|
 | 388 | empty | `CGlobalButtonDlg` command **6003** → stage **VT+248** = `sub_4E4E45` (L203494), gated `sub_62A80A(session)`; sets `this[8061] = 1` | L203542 |
-| 389 `[u32]` + 12 (empty) | leave lobby → **server select (stage 10)**: stage **VT+296** = `sub_4E325D` (L201954) runs `sub_4DBD68()` (→389, list size), sends 12, sets `CMainWnd+256 = 1`, `sub_62F96A(mgr, 10)` | L201959–65 |
+| **73** `[u8 count, count×u8]` | **state sync** (round I): `sub_4DBD68()` (L195318) pushes the per-room 3-bit local states (`sub_676E91` = value & 7) before stage changes — lobby entry `sub_630792` (then 389), lobby leave `sub_4E325D` and room leave `sub_4CE82E` (each then **12**), shop enter `sub_584313`, exit-confirm (L112652/L112732); skipped while the session list is empty. A second builder `sub_59601C` (L364650) re-pushes the array after `sub_676B16` mutates one entry. **Correction**: an earlier revision of this section attributed 389 to `sub_4DBD68()` — the function sends **73**. S→C 73 is the unrelated POST_LOBBY `PUserInfoResult` (§13.2, opposite-direction id reuse like 67). Absorb-only, no evidenced response | L195318, L364650 |
+| **12** (empty) | leave → **server select (stage 10)**: stage **VT+296** = `sub_4E325D` (L201954) runs `sub_4DBD68()` (→**73**), sends 12, sets `CMainWnd+256 = 1`, `sub_62F96A(mgr, 10)`; the room-leave path `sub_4CE82E` (L183756) does confirm → 73 + 12 → stage 10 (L183934); a third sender `sub_5EA1E7` (L431773) fires 12 after a **MoveToChannel** confirm with **no** 73 pair | L201959–65, L183934, L431890 |
+| **389** `[u32]` | lobby entry: **only sender** `sub_630792` (the S→C 381 handler) — sets stage 11 locally, runs `sub_4DBD68()` (→73 when the list is non-empty), then sends 389 `[u32 = sub_662547(list, 0)]`; the server tracker is still at 1 → gate `[1]` | L496907 |
+| **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). The profile response is **not evidenced** → absorb-only (parse + log, no push) | L136098, L197512, … |
+| **80** `[u8 count, count×u8]` | `CNormalLobbyStrategy::sub_4F2D3A` (L214396) — same array as 73 but with `sub_4E865F`'s 12-substitution (record non-empty ∧ `sub_62132B()==128`); strategy vtable → lobby only → gate `[11]` | L214411 |
 | 11 | flag5-gated system-info report (§13.1 row 8), also sent outside enter | L206001 |
 
-Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing.
+Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (337 build sites across the binary): [`notes_c2s_census.txt`](notes_c2s_census.txt).
 
 ### 13.5 Lobby-stage S→C dispatch (for the server)
 
