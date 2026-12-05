@@ -15,29 +15,41 @@
  * Field → slot offsets (dword indices; byte = ×4):
  *   +2 name · +8 valid (implicit) · +17 sessionId · +18 has-password flag
  *   (join opens the pwd dialog iff ≠0, L205152) · +21 · +24 (bool) · +27
- *   · +30 u16 (join never reads it) · +33 · +36 · +39 · +42 · +45 (bool)
+ *   locked/in-progress flag · +30 u16 (join never reads it) · +33 members ·
+ *   +36 · +39 capacity · +42 · +45 (bool)
+ *
+ * Evidenced semantics (sub_4E3AC9, L202445 — the "joinable" predicate used by
+ * the per-row join-button state, the list scan, and id24's RoomDestroyed gate):
+ *   valid(+8) ∧ members(+33) < capacity(+39) ∧ locked(+27) == 0.
+ * An88 update carrying only the member count is therefore mask bit 0x004.
  */
 
 import type { PayloadWriter } from "./primitives.ts";
 
-/** S→C 85 — full slot update. All non-core fields default to 0. */
+/**
+ * S→C 85 — full slot update. Non-core fields default to 0; `members`/`capacity`
+ * feed the joinable predicate (sub_4E3AC9: +33 < +39) — push real values or the
+ * client's per-row join button stays disabled.
+ */
 export function writeId85(
   w: PayloadWriter,
   slot: number,
   sessionId: number,
   name: string,
   hasPassword = false,
+  members = 0,
+  capacity = 0,
 ): void {
   w.u16(slot);
   w.u32(sessionId);
   w.str(name);
   w.u8(hasPassword ? 1 : 0); // +18 has-password flag → ≠0: join opens the pwd dialog (L205152)
   w.u8(0); // +21
-  w.u8(0); // +27 (id87 hard-resets this to 0 as well)
+  w.u8(0); // +27 locked/in-progress (id87 hard-resets this to 0 as well)
   w.u16(0); // +30 (id87 hard-resets this to 255; join never reads it)
-  w.u8(0); // +33
+  w.u8(members); // +33 current member count (joinable: members < capacity, L202445)
   w.u8(0); // +36
-  w.u8(0); // +39
+  w.u8(capacity); // +39 member capacity (joinable upper bound, L202445)
   w.u8(0); // +24 (bool-ish, sub_438C73)
   w.u32(0); // +45 (bool-ish, sub_438C73)
   w.u8(0); // +42

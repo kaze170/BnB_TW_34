@@ -98,6 +98,15 @@ export class ClientSim {
     return !this.done && this.sock !== null;
   }
 
+  /**
+   * True when a fully decoded frame is already buffered. Use this for
+   * "must stay silent" assertions instead of racing `nextPacket()` — a
+   * losing race leaves an orphan waiter that steals a later packet.
+   */
+  hasQueuedPacket(): boolean {
+    return this.pendingFrames.length > 0;
+  }
+
   close(): void {
     try {
       this.sock?.end();

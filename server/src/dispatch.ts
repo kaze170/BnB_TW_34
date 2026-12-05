@@ -26,10 +26,74 @@ import type { PostLobbyPush, RoomCreateMode, RoomJoinMode, RoomLeaveMode, RoomLi
 import type { PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
-import { writeId85 } from "./protocol/roomPushes.ts";
+import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 
 export type PacketHandler = (conn: Connection, reader: PayloadReader, raw: Uint8Array) => void;
+
+/**
+ * Evidenced slot-update broadcasts (PROTOCOL.md §13.7, wired in round E):
+ *   created       → id85 full update to lobby peers (§13.7 trigger: entry-era
+ *                   list fill; our server also announces new rooms live)
+ *   membersChanged→ id88 mask 0x004 (+33 members) — the joinable predicate
+ *                   sub_4E3AC9 (L202445) is members < capacity, so every
+ *                   join/leave must move peers' row state
+ *   deleted       → id89 `u16 slot, u32 sessionId` sid-guarded clear (§13.7:
+ *                   "slot clear"; the only shape that can mean "room gone")
+ * All three are no-ops when ROOM_LIST=none (no85/88/89 traffic at all).
+ * id87 (full-update variant) still has no distinct evidenced trigger — the
+ * reference server uses id85 for every full update.
+ */
+export interface RoomNotifier {
+  created(room: Room, except: Connection): void;
+  membersChanged(room: Room): void;
+  deleted(room: Room): void;
+}
+
+export function createRoomNotifier(
+  roomList: RoomListMode,
+  peers: Set<Connection>,
+  log: { info(msg: string): void },
+): RoomNotifier {
+  const lobbyPeers = (): Connection[] => [...peers].filter((c) => c.clientStage === 11);
+  const gate = roomList !== "none";
+  return {
+    created(room, except) {
+      if (!gate) return;
+      let n = 0;
+      for (const c of lobbyPeers()) {
+        if (c === except) continue;
+        c.sendPacket(85, (w) =>
+          writeId85(w, room.slot, room.sessionId, room.name, room.password !== "", room.members.size, room.capacity),
+        );
+        n += 1;
+      }
+      if (n > 0) log.info(`ROOM_CREATE broadcast id85 slot=${room.slot} to ${n} lobby peer(s)`);
+    },
+    membersChanged(room) {
+      if (!gate) return;
+      let n = 0;
+      for (const c of lobbyPeers()) {
+        c.sendPacket(88, (w) => writeId88(w, room.slot, room.sessionId, { b2: room.members.size }));
+        n += 1;
+      }
+      if (n > 0) {
+        log.info(`slot update id88 broadcast slot=${room.slot} members=${room.members.size} to ${n} lobby peer(s)`);
+      }
+    },
+    deleted(room) {
+      if (!gate) return;
+      let n = 0;
+      for (const c of lobbyPeers()) {
+        c.sendPacket(89, (w) => writeId89(w, room.slot, room.sessionId));
+        n += 1;
+      }
+      if (n > 0) {
+        log.info(`slot clear id89 broadcast slot=${room.slot} sessionId=${room.sessionId} to ${n} lobby peer(s)`);
+      }
+    },
+  };
+}
 
 /**
  * Stage-scoped dispatch (PROTOCOL.md §10 item 5, server half).
@@ -113,32 +177,19 @@ export function registerLobbyHandlers(
     roomLeave: RoomLeaveMode;
     /** Server-side room state (§13.7) — one registry per harness/server. */
     rooms: RoomRegistry;
-    /** Live connections for id85 create broadcasts (optional). */
-    peers?: Set<Connection>;
+    /**
+     * Evidenced slot broadcasts (id85 create / id88 members / id89 clear,
+     * §13.7). Required — the lobby handlers are where76-join and77-leave
+     * membership changes are observed.
+     */
+    notifier: RoomNotifier;
   },
 ): void {
-  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, rooms, peers } = opts;
+  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, rooms, notifier } = opts;
   const logOnly = (id: number, name: string): void => {
     dispatcher.register(id, name, (conn) => {
       conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
     });
-  };
-  // Announce a newly created room to every other lobby-stage connection
-  // (id85 = full slot update, §13.7). ROOM_LIST=none means no 85 traffic at
-  // all — creation still registers, peers just don't hear about it live.
-  const broadcastRoom = (room: Room, except: Connection): void => {
-    if (roomList === "none" || !peers) return;
-    let n = 0;
-    for (const c of peers) {
-      if (c === except || c.clientStage !== 11) continue;
-      c.sendPacket(85, (w) =>
-        writeId85(w, room.slot, room.sessionId, room.name, room.password !== ""),
-      );
-      n += 1;
-    }
-    if (n > 0) {
-      except.log.info(`${except.ip} ROOM_CREATE broadcast id85 slot=${room.slot} to ${n} lobby peer(s)`);
-    }
   };
 
   dispatcher.register(314, "lobbyInit", (conn) => {
@@ -203,7 +254,7 @@ export function registerLobbyHandlers(
         conn.setClientStage(12, "S→C 82 create success"); // Normal vt+16 → sub_62F96A(…,12)
         room.members.add(conn);
         conn.inRoomSlot = room.slot;
-        broadcastRoom(room, conn);
+        notifier.created(room, conn); // id85 full update to remaining lobby peers
       } else if (roomCreate === "fail") {
         conn.sendPacket(82, (w) => w.u8(2)); // 2 = NoEmptySlot → message box only
         conn.log.info(`${conn.ip} ROOM_CREATE=fail pushed (sendSeed=${conn.sendSeed})`);
@@ -265,6 +316,10 @@ export function registerLobbyHandlers(
         conn.setClientStage(12, "S→C 83 join success"); // Normal vt+24 → sub_62F96A(…,12)
         room.members.add(conn);
         conn.inRoomSlot = room.slot;
+        // Stage first, then broadcast: the joiner is already stage 12, so the
+        // mask 0x004 update reaches only peers still browsing the list — the
+        // joinable predicate (sub_4E3AC9) must see the new count immediately.
+        notifier.membersChanged(room);
       } else if (roomJoin === "fail") {
         conn.sendPacket(83, (w) => w.u8(2)); // 2 = CantJoinRoom → message box only
         conn.log.info(`${conn.ip} ROOM_JOIN=fail pushed (sendSeed=${conn.sendSeed})`);
@@ -291,10 +346,18 @@ export function registerLobbyHandlers(
         `${conn.ip} C→S 77 roomLeave77: sessions=[${sessions.join(",")}] mode=${mode}`,
       );
       if (roomLeave === "id156") {
-        rooms.vacate(conn); // drop membership; room deleted when the last member leaves
+        // Vacate first (bookkeeping), then the stage transition, then the
+        // evidenced slot broadcast — the leaver is back in stage 11, so both
+        // the member-count update (id88 bit 0x004) and a room-deletion clear
+        // (id89) reach them along with any other list browsers.
+        const vacated = rooms.vacate(conn);
         conn.sendPacket(156); // empty body — sub_518501 reads no fields
         conn.log.info(`${conn.ip} ROOM_LEAVE=id156 pushed (sendSeed=${conn.sendSeed})`);
         conn.setClientStage(11, "S→C 156 room leave"); // sub_518501 → sub_62F96A(11) (Normal path)
+        if (vacated) {
+          if (vacated.deleted) notifier.deleted(vacated.room);
+          else notifier.membersChanged(vacated.room);
+        }
       }
     },
     [11, 12],
@@ -324,7 +387,7 @@ export function registerLobbyHandlers(
       rooms.seed(roomList, roomName);
       for (const room of rooms.list()) {
         conn.sendPacket(85, (w) =>
-          writeId85(w, room.slot, room.sessionId, room.name, room.password !== ""),
+          writeId85(w, room.slot, room.sessionId, room.name, room.password !== "", room.members.size, room.capacity),
         );
         conn.log.info(
           `${conn.ip} ROOM_LIST=${roomList} pushed id85 slot=${room.slot} sessionId=${room.sessionId} ` +

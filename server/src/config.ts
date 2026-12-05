@@ -39,7 +39,11 @@
  *                                 seed room slot 0 named ROOM_NAME (open, pwd flag 0)
  *                        multi  → seed size 3: slots 0..2 named `${ROOM_NAME} ${slot}`
  *                        (both: every entry then pushes S→C 85 for EVERY known room —
- *                         seed order first, +18 pwd flag = 1 for password rooms)
+ *                         seed order first, +18 pwd flag = 1 for password rooms,
+ *                         +33 members / +39 capacity=8 for the joinable check;
+ *                         with the knob on, member changes also broadcast id88
+ *                         mask 0x004 (+33) and room deletion — solo 77 leave or
+ *                         disconnect vacate — broadcasts id89 (sid-guarded clear))
  *   ROOM_NAME           room-name base for ROOM_LIST seeds (default "Room")
  *                        single uses it verbatim; multi appends ` 0`/` 1`/` 2`
  *   ROOM_LEAVE          none | id156                      (default none — see PROTOCOL.md §13.8)

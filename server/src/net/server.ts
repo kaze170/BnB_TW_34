@@ -6,7 +6,7 @@
 import type { ServerConfig } from "../config.ts";
 import type { Store } from "../db.ts";
 import type { Dispatcher } from "../dispatch.ts";
-import type { RoomRegistry } from "../rooms.ts";
+import type { Room, RoomRegistry } from "../rooms.ts";
 import { Connection, type Logger, type SocketLike } from "./connection.ts";
 
 export interface RunningServer {
@@ -20,6 +20,13 @@ export interface ServerCtx {
   peers?: Set<Connection>;
   /** Room registry — vacated on disconnect so rooms don't leak members. */
   rooms?: RoomRegistry;
+  /**
+   * Vacated-room broadcast hook (§13.7): a peer dropped mid-room is a leave
+   * the 77 handler never sees, so the id88/id989 slot updates are emitted from
+   * here (wired to `createRoomNotifier` — `deleted` on room removal, member
+   * count otherwise). Called after the leaver is removed from `peers`.
+   */
+  onVacated?: (room: Room, deleted: boolean) => void;
 }
 
 export function startServer(
@@ -34,7 +41,11 @@ export function startServer(
   const drop = (conn: Connection | undefined): void => {
     if (!conn) return;
     ctx.peers?.delete(conn);
-    ctx.rooms?.vacate(conn); // disconnect → drop room membership (§13.7)
+    // Disconnect → drop room membership (§13.7) and broadcast the evidenced
+    // slot update the dropped peer's77 would have triggered (id88 count move
+    // or id89 clear when the room empties).
+    const vacated = ctx.rooms?.vacate(conn);
+    if (vacated && ctx.onVacated) ctx.onVacated(vacated.room, vacated.deleted);
   };
 
   const server = Bun.listen({

@@ -6,7 +6,12 @@
 
 import { loadConfig } from "./config.ts";
 import { Store } from "./db.ts";
-import { Dispatcher, registerLobbyHandlers, registerPostLoginHandlers } from "./dispatch.ts";
+import {
+  createRoomNotifier,
+  Dispatcher,
+  registerLobbyHandlers,
+  registerPostLoginHandlers,
+} from "./dispatch.ts";
 import { startServer } from "./net/server.ts";
 import { makeLogger } from "./log.ts";
 import { RoomRegistry } from "./rooms.ts";
@@ -18,6 +23,8 @@ const store = new Store(cfg.dbPath);
 const dispatcher = new Dispatcher();
 const rooms = new RoomRegistry();
 const peers = new Set<Connection>();
+// Evidenced slot broadcasts (id85 create / id88 members / id89 clear — §13.7).
+const notifier = createRoomNotifier(cfg.roomList, peers, log);
 
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
@@ -30,12 +37,20 @@ registerLobbyHandlers(dispatcher, {
   roomName: cfg.roomName,
   roomLeave: cfg.roomLeave,
   rooms,
-  peers,
+  notifier,
 });
 // Further game-stage handlers get registered here as the protocol is mapped
 // (see notes_dispatch_tables.txt / notes_cs_sequences.txt).
 
-const running = startServer(cfg, store, dispatcher, log, { peers, rooms });
+const running = startServer(cfg, store, dispatcher, log, {
+  peers,
+  rooms,
+  // Disconnect is a leave the77 handler never sees — mirror its broadcasts.
+  onVacated: (room, deleted) => {
+    if (deleted) notifier.deleted(room);
+    else notifier.membersChanged(room);
+  },
+});
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +

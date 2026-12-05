@@ -12,12 +12,15 @@
  *               first lobby entry (C→S 11, when the vector has been sized)
  *   - `vacate`  drops a connection's membership; the room is deleted when
  *               its last member leaves (C→S 77 with ROOM_LEAVE=id156, or a
- *               disconnect)
+ *               disconnect) and returns `{ room, deleted }` so callers can
+ *               broadcast the evidenced slot updates — id88 mask 0x004 on a
+ *               surviving count move, id89 (sid-guarded clear) on deletion
+ *               (round E, all gated by ROOM_LIST≠none)
  *
  * Deliberate limits (documented in server/README.md "Not yet implemented"):
- * no 87/89 slot-update push on delete (builders await an evidenced trigger,
- * scope decision) — peer room lists go stale until their next entry; no
- * quick-join / non-Normal strategy layouts.
+ * no id87 full-update trigger (none evidenced — 85 covers full updates); no
+ * id88 mask bits beyond member count (name/password/locked lack an evidenced
+ * server trigger); no quick-join / non-Normal strategy layouts.
  */
 
 import type { Connection } from "./net/connection.ts";
@@ -32,10 +35,19 @@ export interface Room {
   password: string;
   /** Connections currently in the room (creator on create, joiners on join). */
   members: Set<Connection>;
+  /**
+   * Member capacity (id85 +39 / id88 bit0x10) — the joinable predicate is
+   * members(+33) < capacity(+39) ∧ locked(+27)==0 (sub_4E3AC9, L202445).
+   * Server-side policy: the client binary never sets or reveals a value.
+   */
+  capacity: number;
 }
 
 /** Client slot-vector size for normal mode (§13.10). */
 export const MAX_ROOMS = 560;
+
+/** Reference-server room capacity (server policy — not client-evidenced). */
+export const DEFAULT_CAPACITY = 8;
 
 export class RoomRegistry {
   private readonly rooms = new Map<number, Room>();
@@ -91,14 +103,24 @@ export class RoomRegistry {
    * Remove a connection from its room; delete the room when empty.
    * Called on ROOM_LEAVE=id156 and on disconnect (server close hook).
    */
-  vacate(conn: Connection): void {
+  /**
+   * Remove a connection from its room. Returns what changed so callers can
+   * broadcast the evidenced slot updates (§13.7): `{ room, deleted: false }`
+   * → member count moved (id88 bit0x004); `{ room, deleted: true }` → the
+   * room is gone (id89 sid-guarded clear). null = connection was in no room.
+   */
+  vacate(conn: Connection): { room: Room; deleted: boolean } | null {
     const slot = conn.inRoomSlot;
-    if (slot === null) return;
+    if (slot === null) return null;
     conn.inRoomSlot = null;
     const room = this.rooms.get(slot);
-    if (!room) return;
+    if (!room) return null;
     room.members.delete(conn);
-    if (room.members.size === 0) this.rooms.delete(slot);
+    if (room.members.size === 0) {
+      this.rooms.delete(slot);
+      return { room, deleted: true };
+    }
+    return { room, deleted: false };
   }
 
   private createAt(slot: number, name: string, password: string): Room {
@@ -108,6 +130,7 @@ export class RoomRegistry {
       name,
       password,
       members: new Set(),
+      capacity: DEFAULT_CAPACITY,
     };
     this.rooms.set(slot, room);
     return room;

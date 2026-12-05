@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 104 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast) + ROOM_LEAVE + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 108 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -40,7 +40,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `POST_LOBBY` | `none` | lobby-entry answer (PROTOCOL.md §13.2): `none` = only log the entry sequence; `id73` = answer the client's unconditional C→S 297 with S→C 73 `PUserInfoResult [u32 present=0]` |
 | `ROOM_JOIN` | `none` | answer the client's C→S 76 join-room (PROTOCOL.md §13.9): `none` = log only; `success` = **validated** — roomNo (=slot) must exist and a password room must match, then S→C 83 `[u8 0, u16 slot, u8 0, u8 0]` (client → stage 12), otherwise 83 `[u8 2]` CantJoinRoom (stage unchanged); `fail` = always 83 `[u8 2]`. The parser (`src/protocol/join76.ts`) matches all three §13.8 shapes — dialog, exchange-dialog (`u8 1` + str), exchange-invite (`u8 0`, no str) — and warns+drop on anything else |
 | `ROOM_CREATE` | `none` | answer the client's C→S 75 create-room, Normal layout (PROTOCOL.md §13.10): `none` = raw log only; `success` = register in `src/rooms.ts` (lowest free slot 0..559, monotonic sessionId, 2nd str = password) → S→C 82 `[u16 slot, u32 sessionId, u8 0×3]` (client → stage 12) + id85 broadcast to lobby peers when `ROOM_LIST≠none`; `fail` = 82 `[u8 2]` NoEmptySlot (also returned when the vector is full) |
-| `ROOM_LIST` | `none` | room-list pushes (PROTOCOL.md §13.7): `none` = no 85 traffic (creates still register); `single`/`multi` = **seed size** 1/3 — first lobby entry (C→S 11) seeds open rooms (slot 0 / slots 0..2, names `ROOM_NAME` / `` `${ROOM_NAME} ${slot}` ``), and **every** entry then pushes S→C 85 for all known rooms in slot order (+18 pwd flag 1 for password rooms) |
+| `ROOM_LIST` | `none` | room-list pushes (PROTOCOL.md §13.7): `none` = no 85/88/89 traffic (creates still register); `single`/`multi` = **seed size** 1/3 — first lobby entry (C→S 11) seeds open rooms (slot 0 / slots 0..2, names `ROOM_NAME` / `` `${ROOM_NAME} ${slot}` ``), and **every** entry then pushes S→C 85 for all known rooms in slot order (+18 pwd flag 1 for password rooms, +33 members / +39 capacity=8 so the join button enables via `sub_4E3AC9`); member changes broadcast 88 mask `0x004` (`+33`) and room deletion (solo leave / disconnect vacate) broadcasts 89 (sid-guarded clear) to lobby peers |
 | `ROOM_NAME` | `Room` | room-name base for `ROOM_LIST` seeds: `single` uses it verbatim, `multi` appends ` 0`/` 1`/` 2` |
 | `ROOM_LEAVE` | `none` | answer the client's C→S 77 leave-room (PROTOCOL.md §13.8): `none` = log only (tracker + membership stay); `id156` = vacate membership (room deleted when the last member leaves — disconnects vacate too) + S→C 156 `[empty]` → client returns to lobby (CGameStage → `sub_518501` → stage 11) and the tracker sets stage 11 |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout |
@@ -99,20 +99,27 @@ Configuration (environment variables, see `src/config.ts`):
 - **room-list push** (same file): `ROOM_LIST=single|multi` seeds open rooms on the first
   entry's C→S 11 (seed size 1/3 — §13.7 semantics from the join builder L205152) and
   pushes S→C 85 for **every** known room on each entry (slot order; password rooms carry
-  +18 flag 1). Creates broadcast their new slot to lobby peers when the knob is on.
+  +18 flag 1; +33 members / +39 capacity feed the client's joinable check
+  `sub_4E3AC9`, L202445). Creates broadcast their new slot to lobby peers when the
+  knob is on. Membership moves broadcast **88** (mask `0x004` = `+33 members` —
+  join after the joiner is stage 12, 77-leave after the leaver is back at 11,
+  disconnect-vacate via the server's `onVacated` hook) and a deleted room broadcasts
+  **89** (`u16 slot, u32 sid` guard) to every list browser.
   Tests assert the exact bodies, the silent default, re-entry listing, the two-client
-  broadcast, and the full loop
+  broadcast, the 88/89 triggers (incl. knob-off silence), and the full loop
   **entry → 85 → join 76 → 83 → stage 12 → leave 77+156 → 11 → leave 12 → 10**.
 - **slot-push builders** (`src/protocol/roomPushes.ts`): byte-exact writers for S→C
   **85/87/88/89** including 88's mask + code-order emission (b6 before b5, sub_4E4C7C)
-  and 89's sessionId-guard layout — codec-tested in `test/frame.test.ts`. Only 85 is
-  wired to a trigger (entry); 87/88/89 await an evidenced single-client use.
+  and 89's sessionId-guard layout — codec-tested in `test/frame.test.ts`. 85/88/89 are
+  wired to evidenced triggers (list fill/create, member change, room deletion);
+  **87 has no distinct evidenced trigger** — 85 covers every full update.
 
 ## Not yet implemented (see PROTOCOL.md §12/§13)
 
-- **Room feature gaps**: quick-join (84), live slot-table **invalidation** (87/88/89
-  triggers — builders are ready; until they fire, peer room lists go stale after a room
-  is deleted — re-entry re-lists), non-Normal strategy layouts for 75/82/83 (§13.10),
+- **Room feature gaps**: quick-join (84), the **87** full-update variant (no distinct
+  evidenced trigger — 85 covers full updates), the remaining **88** mask bits (name /
+  password / locked — no evidenced server trigger in the mapped flows; only member
+  count `0x004` fires), non-Normal strategy layouts for 75/82/83 (§13.10),
   distinct result codes (bad-password uses CantJoinRoom=2), and per-room member
   kick/owner rules (membership is a plain set).
 - **Three-table receive pipeline** (§10 item 5 / §12.2): the client's general →

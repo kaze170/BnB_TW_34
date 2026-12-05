@@ -7,7 +7,12 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig, type ServerConfig } from "../src/config.ts";
 import { Store } from "../src/db.ts";
-import { Dispatcher, registerLobbyHandlers, registerPostLoginHandlers } from "../src/dispatch.ts";
+import {
+  createRoomNotifier,
+  Dispatcher,
+  registerLobbyHandlers,
+  registerPostLoginHandlers,
+} from "../src/dispatch.ts";
 import { startServer, type RunningServer } from "../src/net/server.ts";
 import { nullLogger } from "../src/log.ts";
 import type { Connection, Logger } from "../src/net/connection.ts";
@@ -56,6 +61,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const dispatcher = new Dispatcher();
   const rooms = new RoomRegistry();
   const peers = new Set<Connection>();
+  const notifier = createRoomNotifier(cfg.roomList, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
   registerLobbyHandlers(dispatcher, {
     postLobby: cfg.postLobby,
@@ -65,9 +71,16 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomName: cfg.roomName,
     roomLeave: cfg.roomLeave,
     rooms,
+    notifier,
+  }); // §13 + §13.9/§13.10 + §13.7 slot broadcasts (85/88/89)
+  const running = startServer(cfg, store, dispatcher, log, {
     peers,
-  }); // §13 + §13.9/§13.10
-  const running = startServer(cfg, store, dispatcher, log, { peers, rooms });
+    rooms,
+    onVacated: (room, deleted) => {
+      if (deleted) notifier.deleted(room);
+      else notifier.membersChanged(room);
+    },
+  });
   cfg.port = running.port; // advertised port for SERVER_LIST=self
   return {
     cfg,
@@ -931,13 +944,13 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
   }
 
   /** After slot/sessionId/name/+18: consume the 9 remaining zero fields of id85. */
-  function readId85Tail(r: PayloadReader): void {
+  function readId85Tail(r: PayloadReader, members = 0, capacity = 8): void {
     expect(r.u8()).toBe(0); // +21
-    expect(r.u8()).toBe(0); // +27
+    expect(r.u8()).toBe(0); // +27 locked (joinable needs ==0)
     expect(r.u16()).toBe(0); // +30
-    expect(r.u8()).toBe(0); // +33
+    expect(r.u8()).toBe(members); // +33 current member count (sub_4E3AC9)
     expect(r.u8()).toBe(0); // +36
-    expect(r.u8()).toBe(0); // +39
+    expect(r.u8()).toBe(capacity); // +39 capacity (DEFAULT_CAPACITY=8)
     expect(r.u8()).toBe(0); // +24
     expect(r.u32()).toBe(0); // +45
     expect(r.u8()).toBe(0); // +42
@@ -957,9 +970,9 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(p.reader.u8()).toBe(0); // +21
       expect(p.reader.u8()).toBe(0); // +27
       expect(p.reader.u16()).toBe(0); // +30 (id87 resets this to 255)
-      expect(p.reader.u8()).toBe(0); // +33
+      expect(p.reader.u8()).toBe(0); // +33 members (seed room is empty)
       expect(p.reader.u8()).toBe(0); // +36
-      expect(p.reader.u8()).toBe(0); // +39
+      expect(p.reader.u8()).toBe(8); // +39 capacity = DEFAULT_CAPACITY (joinable: 0 < 8)
       expect(p.reader.u8()).toBe(0); // +24
       expect(p.reader.u32()).toBe(0); // +45
       expect(p.reader.u8()).toBe(0); // +42
@@ -987,10 +1000,12 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
         expect(p.reader.u32()).toBe(i + 1); // sessionId
         expect(p.reader.str()).toBe(`Arena ${i}`);
         expect(p.reader.u8()).toBe(0); // password flag → join needs no dialog
-        // remaining9 zero fields + trailing check
+        // remaining fields: +21/+27, +30, +33/+36/+39, +24, +45, +42
         for (let j = 0; j < 2; j++) expect(p.reader.u8()).toBe(0);
         expect(p.reader.u16()).toBe(0);
-        for (let j = 0; j < 3; j++) expect(p.reader.u8()).toBe(0);
+        expect(p.reader.u8()).toBe(0); // +33 members (seed room is empty)
+        expect(p.reader.u8()).toBe(0); // +36
+        expect(p.reader.u8()).toBe(8); // +39 capacity = DEFAULT_CAPACITY
         expect(p.reader.u8()).toBe(0);
         expect(p.reader.u32()).toBe(0);
         expect(p.reader.u8()).toBe(0);
@@ -1141,7 +1156,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(cast.reader.u32()).toBe(2); // sessionId
       expect(cast.reader.str()).toBe("Room1");
       expect(cast.reader.u8()).toBe(1); // password flag → peer's join opens dialog
-      readId85Tail(cast.reader);
+      readId85Tail(cast.reader, 1, 8); // creator is the sole member; capacity 8
       await Bun.sleep(50);
       expect(lines.some((l) => l.includes("ROOM_CREATE broadcast id85 slot=1 to 1 lobby peer(s)"))).toBe(true);
       expect(a.isConnected()).toBe(true);
@@ -1153,6 +1168,233 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+
+  // — round E: evidenced member/deletion triggers (§13.7) —————————————————
+  // sub_4E3AC9 (L202445): joinable = valid ∧ members(+33) < capacity(+39)
+  // ∧ locked(+27)==0 → every membership move must reach list browsers, and a
+  // vanished room must be cleared (id89's sid-guarded valid:=0).
+
+  /** Log a second client into an existing harness and run the lobby-entry
+   *  sequence; optionally drain the seed id85 (ROOM_LIST=none pushes none). */
+  async function enterClient(harness: Harness, log: Logger, drainSeed: boolean): Promise<ClientSim> {
+    const { client } = await login([0, 0, 0, 0], {}, log, harness);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    if (drainSeed) {
+      const seed = await client.nextPacket();
+      expect(seed.id).toBe(85);
+      expect(seed.reader.u16()).toBe(0); // slot 0
+      expect(seed.reader.u32()).toBe(1); // sessionId
+      expect(seed.reader.str()).toBe("Room");
+      expect(seed.reader.u8()).toBe(0); // password flag
+      readId85Tail(seed.reader);
+    }
+    return client;
+  }
+
+  test("join success broadcasts id88 (mask 0x004 members) to lobby peers", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single", roomJoin: "success" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      a.sendPacket(76, (w) => {
+        w.u16(0); // roomNo = seed slot 0
+        w.u32(1); // sessionId
+        w.str(""); // password
+        w.u8(0); // session count
+      });
+      const j = await a.nextPacket();
+      expect(j.id).toBe(83); // join success → A is stage 12 now
+      const u = await b.nextPacket();
+      expect(u.id).toBe(88);
+      expect(u.reader.u16()).toBe(0); // slot
+      expect(u.reader.u32()).toBe(1); // sid guard (client drops on mismatch)
+      expect(u.reader.u16()).toBe(0x004); // members bit only
+      expect(u.reader.u8()).toBe(1); // members = the joiner
+      expect(u.reader.remaining).toBe(0);
+      // The joiner (stage 12) must NOT receive their own count update.
+      await Bun.sleep(200);
+      expect(a.hasQueuedPacket()).toBe(false); // the joiner hears nothing
+      expect(
+        lines.some((l) => l.includes("slot update id88 broadcast slot=0 members=1 to 1 lobby peer(s)")),
+      ).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("leave broadcasts id88 while the room survives, then id89 when it empties", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomCreate: "success", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      // A creates room slot 1 (sendCreate: name "Room1", password "pw")
+      // → full id85 to B (members=1, capacity=8).
+      sendCreate(a);
+      const created82 = await a.nextPacket();
+      expect(created82.id).toBe(82);
+      const cast = await b.nextPacket();
+      expect(cast.id).toBe(85);
+      expect(cast.reader.u16()).toBe(1); // slot
+      expect(cast.reader.u32()).toBe(2); // sessionId
+      expect(cast.reader.str()).toBe("Room1");
+      expect(cast.reader.u8()).toBe(1); // password flag
+      readId85Tail(cast.reader, 1, 8);
+      // B joins room 1 (members 1 → 2).
+      b.sendPacket(76, (w) => {
+        w.u16(1);
+        w.u32(2);
+        w.str("pw");
+        w.u8(0);
+      });
+      const bj = await b.nextPacket();
+      expect(bj.id).toBe(83);
+      // A leaves → members 2 → 1, room survives → id88 to list browsers.
+      // B is stage 12 (in-room) and must hear nothing; A is back at 11.
+      a.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const a156 = await a.nextPacket();
+      expect(a156.id).toBe(156);
+      const a88 = await a.nextPacket();
+      expect(a88.id).toBe(88);
+      expect(a88.reader.u16()).toBe(1); // slot
+      expect(a88.reader.u32()).toBe(2); // sid
+      expect(a88.reader.u16()).toBe(0x004);
+      expect(a88.reader.u8()).toBe(1); // survivor count
+      expect(a88.reader.remaining).toBe(0);
+      await Bun.sleep(200);
+      expect(b.hasQueuedPacket()).toBe(false); // in-room peer hears nothing
+      // B leaves → room empties → id89 sid-guarded clear to every list browser.
+      b.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const b156 = await b.nextPacket();
+      expect(b156.id).toBe(156);
+      const a89 = await a.nextPacket();
+      expect(a89.id).toBe(89);
+      expect(a89.reader.u16()).toBe(1); // slot
+      expect(a89.reader.u32()).toBe(2); // sid (guard — matches B's earlier join)
+      expect(a89.reader.remaining).toBe(0);
+      const b89 = await b.nextPacket(); // the leaver sees the clear too
+      expect(b89.id).toBe(89);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes("slot update id88 broadcast slot=1 members=1 to 1 lobby peer(s)")),
+      ).toBe(true);
+      expect(
+        lines.some((l) => l.includes("slot clear id89 broadcast slot=1 sessionId=2 to 2 lobby peer(s)")),
+      ).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_LIST=none: member changes and deletion emit no 88/89", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "none", roomCreate: "success", roomJoin: "success", roomLeave: "id156" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, false); // knob off → no seed push
+      b = await enterClient(harness, log, false);
+      // Create still registers (and 82 still lands) — no id85 (knob off).
+      sendCreate(a);
+      const c82 = await a.nextPacket();
+      expect(c82.id).toBe(82);
+      await Bun.sleep(200);
+      expect(b.hasQueuedPacket()).toBe(false); // no id85 (knob off)
+      // Join changes members — no id88.
+      b.sendPacket(76, (w) => {
+        w.u16(0); // registry was empty → create took slot 0
+        w.u32(1);
+        w.str("pw");
+        w.u8(0);
+      });
+      const bj = await b.nextPacket();
+      expect(bj.id).toBe(83);
+      await Bun.sleep(200);
+      expect(a.hasQueuedPacket()).toBe(false); // no id88 (knob off)
+      // Leave: 156 still answers, but the count move is silent (A) …
+      a.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const a156 = await a.nextPacket();
+      expect(a156.id).toBe(156);
+      await Bun.sleep(200);
+      expect(a.hasQueuedPacket()).toBe(false); // no id89 (knob off)
+      // … and the deletion clear is silent for everyone (B).
+      b.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      const b156 = await b.nextPacket();
+      expect(b156.id).toBe(156);
+      await Bun.sleep(200);
+      expect(a.hasQueuedPacket()).toBe(false); // no id89 (knob off)
+      expect(b.hasQueuedPacket()).toBe(false); // no id89 (knob off)
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("disconnect with room members broadcasts id89 to lobby peers", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomList: "single", roomCreate: "success" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      b = await enterClient(harness, log, true);
+      sendCreate(a);
+      const c82 = await a.nextPacket();
+      expect(c82.id).toBe(82);
+      const cast = await b.nextPacket();
+      expect(cast.id).toBe(85); // create broadcast (members=1)
+      // A vanishes mid-room — the drop path is a leave 77 never sees, so the
+      // vacate hook must emit the same id89 the 77 handler would have.
+      a.close();
+      a = null;
+      await Bun.sleep(50);
+      const u = await b.nextPacket();
+      expect(u.id).toBe(89);
+      expect(u.reader.u16()).toBe(1); // slot
+      expect(u.reader.u32()).toBe(2); // sid guard
+      expect(u.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes("slot clear id89 broadcast slot=1 sessionId=2 to 1 lobby peer(s)")),
+      ).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
   test("full loop: entry → id85 → join76 →83 →12 → leave77+156 →11 → leave12 →10", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby(
