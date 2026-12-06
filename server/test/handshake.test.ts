@@ -1948,6 +1948,50 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+  test("heartbeat13: 5s ping [u32×3(+flag53 u32)] absorbed, malformed warns, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      // sub_62F4F7 base shape: [timeGetTime, *(92176C+24), *(92176C+28)]
+      c.sendPacket(13, (w) => {
+        w.u32(0x00abcdef);
+        w.u32(0x11111111);
+        w.u32(0x22222222);
+      });
+      // flag53 extension: 4th u32 (this+58) — flag53's only read site
+      c.sendPacket(13, (w) => {
+        w.u32(1000);
+        w.u32(1);
+        w.u32(2);
+        w.u32(0x55);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 13 heartbeat13: time=11259375 a=286331153 b=572662306"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 13 heartbeat13: time=1000 a=1 b=2 c=85"))).toBe(true);
+      // malformed: 2 stray bytes after the 3rd u32 → warn, connection kept
+      c.sendPacket(13, (w) => {
+        w.u32(1);
+        w.u32(2);
+        w.u32(3);
+        w.u8(9);
+        w.u8(9);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 13 heartbeat13: malformed"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // no pong evidenced (stores +32/+16 unread)
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
   test("userSelect71: [u8] selection echo absorbed, no response", async () => {
     const { lines, log } = captureLog();
     const harness = startHarness({ postLogin: "id13" }, log);

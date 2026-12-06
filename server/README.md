@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 140 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 141 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -179,6 +179,17 @@ Configuration (environment variables, see `src/config.ts`):
   joinable+sessionId gates (RoomDestroyed) → dialog-path 76 with the invite
   password, which `join76.ts` already parses. The server does **not** relay 21
   yet — targeting needs lobby-roster names/sessionIds (open).
+- **keepalive absorb + census blind spot** (round Q): **C→S 13 heartbeat** is
+  absorbed (`heartbeat13`, ungated) — the client's main loop fires it every
+  5 s (`0x1388`, `sub_62F94D` from `CMainSystem::sub_6301DB` + WndProc
+  `sub_632FED`) with `[u32 timeGetTime, u32, u32]` + an optional 4th u32 when
+  client-config flag53 is set (its only read site); no pong is evidenced, so
+  the server answers nothing. The round also closed the census blind spot:
+  `notes_c2s_census.txt` skipped ids 2–63 — all 19 TCP ids there are now
+  characterized in `notes_census_gaps.txt` (shapes for 6/22/43/45/4, login
+  region for 5/10/32, UDP game-transport family 2/4/7/8/9/10/11 on
+  `CSendPacketUDP`); only 13 fires in a mapped flow and is absorbed — the rest
+  have no evidenced TW-flow trigger.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -218,6 +229,22 @@ Configuration (environment variables, see `src/config.ts`):
 
 ## Not yet implemented (see PROTOCOL.md §12/§13)
 
+- **Invite relay (round P/Q)**: C→S 21 is absorbed and S→C 24 is fully mapped
+  (§13.4), but relaying 21 → 24 needs a lobby roster — the connection's
+  name/sessionId — and the client's roster-fill id is still unmapped (round Q
+  registrar hunt: `sub_4DC534` has no callers, `sub_4DC567` = known S→C 237
+  state fill; the name carriers seen so far are the S→C 78 field map and the
+  C→S 6 upload reply, neither a push we send). Until then 21/71 stay
+  absorb-only with no push.
+- **Census blind spot ids 2–63** (round Q): `notes_c2s_census.txt` started at
+  id 64 — the 19 TCP ids below 64 are characterized in `notes_census_gaps.txt`
+  (6 = session-list upload reply to S→C 7; 22 = `[u8,str]` instance-manager
+  family, 9 senders; 43 = CQuestWnd quest action pairing S→C 78; 45 =
+  find-password dialog; 4 = login-dialog dual-string submit; 3/5/7/8/20/29/
+  32/34/35/36/37/44 decoded or region-tagged). Only **13** (heartbeat) fires
+  in an evidenced flow and is absorbed; the rest have no TW-flow trigger.
+  UDP-side ids 2/4/7/8/9/10/11 on `CSendPacketUDP` are the separate game
+  transport — out of scope.
 - **Room feature gaps**: the **87** full-update variant (no distinct evidenced
   trigger — 85 covers full updates), the remaining **88** mask bits (name /
   password / locked — no evidenced server trigger in the mapped flows; only member

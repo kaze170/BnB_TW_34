@@ -76,3 +76,68 @@ C. OPEN QUESTIONS
 - 105/106 semantics (period picker / empty ping) — capture needed.
 - 146-unhandled remainder is dominated by in-match/social traffic; re-run
   this diff after any new flow is mapped.
+
+Round Q — census blind spot ids 2–63 + heartbeat absorb
+=======================================================
+notes_c2s_census.txt's id filter skipped 2..63 (except 1). A CSendPacket
+ctor sweep (possible_ctor_or_dtor_2 with the CSendPacket:: prefix — UDP is
+CSendPacketUDP::_1, separate family) found 23 TCP ids (3..45, plus the
+already-present 21); cross-checked against dispatch's registered ids:
+9/11/12/21 were already handled, 19 remained unhandled — now enumerated
+below. The census file gained the 22 missing lines (ids 3..45; id2 has no
+TCP ctor), total ids 183 → 206.
+
+A. ABSORBED THIS ROUND
+----------------------
+- C→S 13 heartbeat → `heartbeat13` (ungated): sub_62F4F7 L495923, fired by
+  sub_62F94D whenever timeGetTime() − last > 0x1388 (5 s) — call sites
+  CMainSystem::sub_6301DB L496648 + WndProc sub_632FED L499175, i.e. any
+  stage. Shape [u32 timeGetTime, u32 *(92176C+24), u32 *(92176C+28)] + an
+  optional 4th u32 (this+58) when client-config flag53 — sub_6550AD(53) has
+  exactly one read site in the binary (this packet). No pong evidenced: the
+  post-send stores (92176C+32=1, this+16=1) have no readers → absorb-only.
+
+B. CHARACTERIZED, NOT ABSORBED (no evidenced TW-flow trigger)
+------------------------------------------------------------
+- 3 (L158981/160121 sub_4B1A3F) — login-dialog family.
+- 4 (L159101/160251 sub_4B1CAE) — login-dialog submit, payload
+  [u8, u8, str(this+180 edit), u8, str(sub_662288(list,0)), …, str(list,1),
+  …] — dual text fields (possible credential submit). §7/§7.4 conclude the
+  TW flow carries no credentials; never verified against a real client
+  (none has connected to this server).
+- 5 (L172184 sub_4C1124 — called from sub_5D6BFE L416028, the
+  CLoginStage::sub_5D5D83 dispatch cluster) and 32 (L406809 sub_5CB203,
+  China region) — login region. 37 (L340061 sub_577B7D, caller sub_577CA3)
+  — undecoded, no region evidence.
+- 6 (L205663 sub_4E75E8) — reply to S→C 7 (CLobbyStage dispatch case 7,
+  L209442): [u8 count, count×(str name, u32 id)] via the dword_8D1810
+  getters sub_662288/sub_662268; never fires (we don't send 7).
+- 7 (L494271 sub_62D843 near the 78 builder; L533856 sub_65879D file I/O),
+  8 (L533767/534346) — file/IO-ish.
+- 10 (L410828 sub_5CFA34 China login; L415069 status-2 ReqDisconn).
+- 20 (L184627 sub_4CF61D) — string arg.
+- 22 — nine sites (sub_453F3B L81421; CChatStage L188684/189535;
+  CPrepareStage L221750/225859; CGameStage L252104/252603; L431968/432042):
+  payload [u8, str] through sub_618F3D(dword_8D1934 = the instance-manager
+  family that also carries C→S 72), guarded by lookup-nonempty — instance /
+  notice name candidate, semantics open.
+- 29 (L113398 sub_4778C7), 34/35/36 (L163548/163788/164195 sub_4B7EB9 /
+  4B83F6 / 4B8FD3 family), 44 (L371831 sub_59F41B) — undecoded.
+- 43 (CQuestWnd L375246) — [u8, u32, u32] quest action, pairs with S→C 78's
+  quest map; 45 (CFindPasswordDlg L158229) — find-password dialog.
+- UDP family (CSendPacketUDP::possible_ctor_or_dtor_1): 2/4/7/8/9/10/11 —
+  the in-match game transport, out of TCP scope; only 2 and 8 lack a TCP
+  ctor (4/7/9/10/11 are dual-family: same number, different protocol).
+
+C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
+------------------------------------------------------------------
+- sub_4DC534 (L195975) has NO CALLERS — it is a flag7-gated state setter
+  (sub_676ED8(cfg,7) → dword_8D1ACC+36=1), not the roster registrar.
+- sub_4DC567 (L195987) = the known S→C 237 handler (notes_dispatch_tables
+  .txt / notes_handler_reads.txt): count×[u16,u8,u8,u8] state fill into
+  dword_8D181C with mgr1814 begin/end — no name strings.
+- Name carriers located so far: the S→C 78 field map ([u32 key, str value],
+  profile id→name readers) and the C→S 6 upload reply — neither is a push
+  the reference server sends. The lobby roster-fill id (connections →
+  names/sessionIds) remains unmapped; a real-server capture or a new lead
+  (CUserMap insert path) is needed.

@@ -162,6 +162,36 @@ export function registerPostLoginHandlers(dispatcher: Dispatcher): void {
     },
     [1],
   );
+
+  // C→S 13 = keepalive ping (round Q, §12.6): sub_62F4F7 (L495923) — the
+  // main loop (CMainSystem tick sub_6301DB L496648 + WndProc sub_632FED
+  // L499175) calls sub_62F94D whenever timeGetTime() − last > 0x1388 (5 s),
+  // so a real client sends this every 5 seconds in any stage. Payload =
+  // [u32 timeGetTime, u32 *(92176C+24), u32 *(92176C+28)] plus a 4th u32
+  // (this+58) when client-config flag53 is set — flag53's only read site in
+  // the whole binary. No reply is evidenced (the post-send stores to
+  // 92176C+32 / this+16 have no readers) → absorb-only, ungated.
+  dispatcher.register(
+    13,
+    "heartbeat13",
+    (conn, reader) => {
+      try {
+        const time = reader.u32();
+        const a = reader.u32();
+        const b = reader.u32();
+        let extra = "";
+        if (reader.remaining === 4) extra = ` c=${reader.u32()}`;
+        else if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+        conn.log.info(`${conn.ip} C→S 13 heartbeat13: time=${time} a=${a} b=${b}${extra}`);
+      } catch (e) {
+        if (e instanceof PayloadError) {
+          conn.log.warn(`${conn.ip} C→S 13 heartbeat13: malformed (${e.message})`);
+          return;
+        }
+        throw e;
+      }
+    },
+  );
 }
 
 /**
