@@ -409,7 +409,24 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 156 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 177 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **round X records the complete split: 27 of 50 gated, 23 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+
+| scope | ids | evidence |
+|---|---|---|
+| `[1]` | 389 | sole sender `sub_630792` replies while the tracker is still at 1 (§12.6) |
+| `[11]` | 67, 75, 76, 80, 104, 388 | lobby room-detail / create / join / strategy / admin-popup / global button (§13.7, §13.10) |
+| `[11, 12]` | 77, 78 | leave/arrival while the tracker may still read the other stage (§13.8/§13.11) |
+| `[11, 12, 16, 17, 18]` | 21 | invite popup over chat-capable stages (§13.4) |
+| `[12, 18]` | 83, 89, 93 | prepare family (rounds N/J) |
+| `[12, 16, 18]` | 85, 86, 87, 88, 90, 91, 92 | slot-stage parallel family (§13.12) |
+| `[12, 16, 17, 18]` | 94 | slot-stage record push |
+| `[12, 13, 16, 17, 18]` | 95 | slot-stage |
+| `[16]` | 97, 99 | chatting |
+| `[17]` | 100, 101 | exchange (round U's mode-3 tail sits on 100) |
+| `[18]` | 96 | prepare-practice |
+| *(ungated)* | 7, 8, 9, 11, 12, 13, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
+
+The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -657,7 +674,7 @@ Dispatch chain (each level re-reads the id from cursor 0): **`CLobbyStage::sub_4
 | **88** | `sub_4E5298` (VT+380) → `sub_4E4C7C` | `u16 slot, u32 must == slot.sessionId, u16 mask` + masked fields (below) | **slot incremental update** |
 | **89** | `sub_4E3FA0` → `sub_4E3B2F` | `u16 slot, u32 must == slot.sessionId` | **slot clear** (valid flag → 0) |
 | **90** | `sub_4E693D` | `u8 code`; 0 → `u16 slot, u32 sessionId` via strategy vt+52 → **stage 18** (§13.9) | create-variant result (UserRejectCreateSession / DontHaveTMItemCreate / CantCreateRoom / NoEmptySlot) |
-| **100** | CStage fall-through → `sub_4DBE0A` (L195367) | `u16 stage` — only 11 or 20 | **stage directive**: `sub_62F96A(mgr, stage)` then the client replies **C→S 78** (lobby) or **C→S 368** (square) — round G |
+| **100** | CStage fall-through → `sub_4DBE0A` (L195367) | `u16 stage` — only 11 or 20 | **stage directive**: `sub_62F96A(mgr, stage)` then the client replies **C→S 78** (lobby) or **C→S 368** (square — 5 senders: `sub_62F4B5` L495916 + four branches in `sub_5E9BA6` L431499–431536) — round G |
 | **196** | lobby tail | none | refresh session-name display (`sub_66249E` loop) |
 | **208** | lobby tail | none (per-session status read from session list) | **guild-join result**: status 3 `UserBannedGuild`, 4 `GuildJoinSuccess2`, 5 `GuildWaitEndFail`, 6 `GuildReq7dayExpired`, 98 `GuildAcceptedButLimitOver` boxes (flag61 gate at end) |
 | **239** | `sub_4EA2BC` | none | session-state UI action (`this+30668=1`, panel update `sub_4F3409`) |
@@ -698,7 +715,7 @@ All four are gated by `ROOM_LIST≠none` (knob paragraph below).
 | **76** | dialog path (`sub_4E6C69`, L205152): `u16 (slot+44), u32 sessionId (slot+68), [u8 1 if sub_621479()], str password, u8 sessionCount, then per-session bytes (config-gated loop)` — **invite-accept path (L208003) differs**: `u16, u32, u8 0, u8 sessionCount, loop` — **no password str at all** | `sub_4E6C69(this, slotIdx, password)` (L205078) — password from param or `CSessionPasswdDlg`; invite variant is sent from inside the **S→C 24** handler (accept invite) | S→C **83** / **84** (join results) |
 | **77** | `u8 sessionCount, count×u8 (byte run from sub_4E865F), u8 mode` (mode = flag61 ? registry `dword_8D1ACC+340` ∈ **0..7 picker enum** : (a2 ? 2 : 8) → **8 = AutoJoin, 2 = QuickJoin**, rounds G/M) | `sub_4E86E4(this, a2)` (L206437) — the **only** 77 builder in the binary; its four callers are all quick-join: lobby command **2012** AutoJoin (`a2=nullptr`, L210173), command **2015** QuickJoin-MM (`a2=1`, L210199), the `CSelectAutoJoinTypeDlg` item-activate (L136658), and **S→C 239**'s pending-quickjoin branch (L207737); gated `this+7667 != 0 ∧ this+7342 == 0`; ends with VT+252(this,1) | **S→C 84** quick-join result (§13.11, knob `ROOM_QUICKJOIN`); with the knob off the reference server keeps the legacy model — answer **S→C 156** (empty; CGameStage table → `sub_518501` → `sub_62F96A(11)`, tracker → stage 11, knob `ROOM_LEAVE=none\|id156`). **Round G correction**: the client's own room-leave does **not** send 77 — it sends **C→S 78** (below) |
 | **78** | *(no fields — bare)* | `sub_62F476()` (L495896): `CSendPacket id=78` + direct `sub_5FDCA3`, called on **every stage→11 arrival** — S→C 156's handler (`sub_518501`, L248434), `CChattingStage::sub_4D35F6` (L187839), `CExchangeStage::sub_5C2F38` (L400143), the S→C 100 directive's lobby branch, and `sub_62D230` (L494025) | **lobby-arrival sync / implicit room-leave**: the server treats 78 as "this connection is back in the lobby" → vacate any membership and broadcast 88/89 (knob-gated) — it is the real client's only leave signal (round G; server handler `lobbyArrival78`, gate [11,12] because the tracker may still read 12) |
-| **67** | `u16 roomNo, u32 sessionId` (direct `sub_5FDCA3`) | two senders, same body: lobby command **2600+i** room-detail (`sub_4E3EEB`, L202648 — slot lookup, roomNo in range, name non-empty, `sub_4E3D63` gate) and the row action in **`sub_4E70F2`** (L205509, `EnterValidRoomNo` on a bad row) | **room-detail request** → S→C **86** (invalid slot/sid → `86 [u8 0]` NotValidRoomInfo; knob `ROOM_DETAIL`, round H) |
+| **67** | `u16 roomNo, u32 sessionId` (direct `sub_5FDCA3`) | two senders, same body: lobby command **2600+i** room-detail (`sub_4E3EEB`, L202648 — slot lookup, roomNo in range, name non-empty, `sub_4E3D63` gate) and the row action in **`sub_4E70F2`** (L205509, `EnterValidRoomNo` on a bad row) | **room-detail request** → S→C **86** (invalid slot/sid → `86 [u8 0]` NotValidRoomInfo; knob `ROOM_DETAIL`, round H; server gate `[11]`) |
 
 Full per-site write sequences: `notes_send_sites.txt` (IDs 75/76/77). The room-manager object (lobby+10196) both sends 75 and reads the success continuations of 82/83 — it is the hub of the room feature.
 

@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 156 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 177 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (26 knobs) + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -63,6 +63,10 @@ Configuration (environment variables, see `src/config.ts`):
   (sub_6F2360..6F2590), chunk masks (sub_6F2900/6F2AB0), S-box inverses (CA.exe 0x4CE480).
 - **frames** (`frame.test.ts`): greeting frame bytes, d2/d3 stamp+CRC encode/decode,
   masked payload primitives.
+- **config validation** (`config.test.ts`, round X): the full 26-knob default
+  object, every enum/range/integer rejection path with its exact error message,
+  valid edge values (`CHANNEL_TABLE=id79|id10`, `SEND_ID67` variants, `ROW=15`,
+  timeout 0), empty-string fallbacks, and a KNOB_KEYS ↔ README-table 1:1 guard.
 - **full handshake** (`handshake.test.ts`): a client simulator that parses the greeting the
   way `sub_66163D` does (derive row from B, S-box-decode connect type, check channel),
   sends id0, and verifies every S→C frame (stamp `(key8+231)^(102+seed)`, crc8, decrypt)
