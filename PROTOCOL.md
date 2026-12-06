@@ -461,7 +461,7 @@ Resolves the §11 open item. Line numbers refer to `CA.exe.c`.
    - **a. Connect**: `sub_627F43(v81, 1)` (L489006) → `sub_631EA2` → `sub_630F17(mgr, 1)` — 5× retry against the multisvr list, greeting wait `sub_661AC8`; channel must equal `sub_62EE5B()` (a2=1 = match required; a2=0 = any).
    - **b. Login** (the **only** login exchange in the binary — `sub_626F1D` has the single call chain `sub_627BE2` ← `sub_62956C`): send id0, then synchronously wait (`sub_660FCB`, 10 s each, GetPacket polled every 100 ms) for **192 → 2 → [67 if flag37] → 1 → 51** in order. Any other id or timeout → `sub_6613C0` (close) + "ErrCannotLogin"/"ErrLoginNoReply". Success → return 2 (`sub_627BE2` maps 0→"ErrCannotLogin", 1→"ErrLoginNoReply").
    - **c.** Local init (resources, display, FX) — no wire traffic.
-2. Stage system init `sub_62F7C8` (L496107): requested stage = **1**; factory `sub_63394B(CMainWnd, 1)` constructs **stage 1 = `CLoginStage`** (ctor L412084; 0x1ACC bytes, or 0x9B04 when `sub_655101(4)`).
+2. Stage system init `sub_62F7C8` (L496107): requested stage = **1**; factory `sub_63394B(CMainWnd, 1)` constructs **stage 1** — bit4 off → ctor L412084 `CLoginStage` (0x1ACC bytes); bit4 on (`sub_655101(4)`) → ctor L408357 `CLoginStageChina` (0x9B04).
 3. Main loop `CFxApp::sub_627214` (L488193): every ~5 ms → stage sync (`sub_63394B` when requested ≠ current) + packet pump (`sub_630E7D` → `sub_630C3B`).
 
 Login replies are consumed directly by `sub_660FCB`/GetPacket and **never reach the stage dispatcher**; anything the server sends after id51 stays buffered until the pump parses it.
@@ -882,7 +882,7 @@ validate + log; handler names `slotStageNN`, no knob).
 
 | stage | class | notes |
 |-------|-------|-------|
-| 1 | `CLoginStage` | two sizes by config bit4 (0x1ACC / 0x9B04) |
+| 1 | `CLoginStage` (bit4 off, 0x1ACC) / `CLoginStageChina` (bit4 on, 0x9B04) | two ctors: L412084 / L408357 |
 | 11 | `CLobbyStage` | 0x7DF8 (§13) |
 | **12** | **`CPrepareStage`** | 0x9B30 — Normal create/join/quick-join land here (§13.10) |
 | 13 | `CGameStage` | in-match |
