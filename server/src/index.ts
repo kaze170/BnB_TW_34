@@ -28,8 +28,9 @@ const peers = new Set<Connection>();
 // Evidenced slot broadcasts (id85 create / id88 members / id89 clear — §13.7).
 const notifier = createRoomNotifier(cfg.roomList, peers, log);
 // Roster live refresh (round S, §13.13): LOBBY_ROSTER=push → bare S→C 316
-// to the other stage-11 peers on every stage-11 set change.
-const refresher = createRosterRefresher(cfg.lobbyRoster, peers, log);
+// to the other stage-11 peers on every stage-11 set change; round BB adds
+// ROSTER_GROUP3=push → S→C 240 userid list to the current stage-11 peers.
+const refresher = createRosterRefresher(cfg.lobbyRoster, cfg.rosterGroup3, cfg.config30, peers, log);
 
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
@@ -45,6 +46,7 @@ registerLobbyHandlers(dispatcher, {
   roomQuickJoin: cfg.roomQuickJoin,
   roomDetail: cfg.roomDetail,
   lobbyRoster: cfg.lobbyRoster,
+  config30: cfg.config30,
   profile73: cfg.profile73,
   lobbyState: cfg.lobbyState,
   roomInvite: cfg.roomInvite,
@@ -71,7 +73,7 @@ const running = startServer(cfg, store, dispatcher, log, {
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +
-    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
+    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, rosterGroup3=${cfg.rosterGroup3}, config30=${cfg.config30}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
 );
 if (dispatcher.size > 0) log.info(`registered game handlers: ${dispatcher.describe().join(", ")}`);
 

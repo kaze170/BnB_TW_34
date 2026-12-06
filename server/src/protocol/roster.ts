@@ -5,6 +5,10 @@
  *   S→C 72 roster page   reply to the C→S 64 page fetch (sub_4C4798):
  *                        [u16 header, u8 count, count × UserSimpleInfo]
  *                        fill = sub_4C5051 (group at CUserMap+8, capacity 11)
+ *   S→C 240 group3 list  round BB (§13.13): [u8 count, count × UserSimpleInfo],
+ *                        no header/pending — fill sub_4C5168 clears exactly
+ *                        3×380-byte slots at obj+8388 then loops the count
+ *                        with NO clamp (L175581–175594) → cap at 3 rows here
  *   S→C 24 invite push   §13.4 flag0 shape: [u16 roomNo, u32 roomSessionId,
  *                        str inviterName, str password] — sub_4EA384 shows
  *                        ReceiveInvite; accept validates u16 < slotCount,
@@ -31,7 +35,8 @@
  * Both client-side conditionals resolve OFF in the lobby context we send in:
  *   - config(30) (CNewConfig sub_654FE8 — absent key → 0) omits the extra
  *     str; a config(30)-on client would desync the tail (no capture settles
- *     the TW default — LOBBY_ROSTER knob, default off).
+ *     the TW default — CONFIG_30 knob, default off; round BB ships the
+ *     on-form with an empty str, content unevidenced).
  *   - sub_6214E5() = stage-code ∈ {120, 121} (sub_62132B) — false in the
  *     lobby, so the trailing u16 is absent.
  *
@@ -52,8 +57,9 @@ export interface RosterEntry {
   sessionId: number;
 }
 
-/** One UserSimpleInfo record (sub_4C4D20 read order, lobby context). */
-export function writeUserSimpleInfo(w: PayloadWriter, entry: RosterEntry): void {
+/** One UserSimpleInfo record (sub_4C4D20 read order, lobby context).
+ * `cfg30` emits the config(30)-gated `str(+264)` after `u32(+260)` (CONFIG_30=on). */
+export function writeUserSimpleInfo(w: PayloadWriter, entry: RosterEntry, cfg30 = false): void {
   w.str(entry.name); // +8 name
   w.u8(0); // +32
   w.u8(0); // +44
@@ -64,7 +70,8 @@ export function writeUserSimpleInfo(w: PayloadWriter, entry: RosterEntry): void 
   w.u32(entry.sessionId); // +232
   w.u32(entry.sessionId); // +236
   w.u8(0); // +248
-  w.u32(entry.sessionId); // +260 (config(30) str omitted — see header)
+  w.u32(entry.sessionId); // +260
+  if (cfg30) w.str(""); // config(30) str(+264) — CONFIG_30=on (content unevidenced)
   w.u16(0); // +288
   w.u16(0); // +292
   w.u16(0); // +296
@@ -72,20 +79,37 @@ export function writeUserSimpleInfo(w: PayloadWriter, entry: RosterEntry): void 
 }
 
 /** S→C 72 — roster page fill. `header` echoes the C→S 64 index; count ≤ 11. */
-export function writeId72(w: PayloadWriter, header: number, entries: readonly RosterEntry[]): void {
+export function writeId72(
+  w: PayloadWriter,
+  header: number,
+  entries: readonly RosterEntry[],
+  cfg30 = false,
+): void {
   w.u16(header);
   w.u8(entries.length);
-  for (const entry of entries) writeUserSimpleInfo(w, entry);
+  for (const entry of entries) writeUserSimpleInfo(w, entry, cfg30);
+}
+
+/** S→C 240 — group3 userid list (round BB, §13.13): `[u8 count, count×UserSimpleInfo]`,
+ * no header/pending. The client's reader `sub_4C5168` (L175571) clears exactly
+ * 3×380-byte slots at obj+8388 and then loops the count **without a clamp** —
+ * cap at 3 rows so a larger peer set can never overrun the client's buffer. */
+export function writeId240(w: PayloadWriter, entries: readonly RosterEntry[], cfg30 = false): void {
+  const rows = entries.slice(0, 3);
+  w.u8(rows.length);
+  for (const entry of rows) writeUserSimpleInfo(w, entry, cfg30);
 }
 
 /** S→C 328 — square player list (round Z, §13.17). Stage-20 occupants. */
-export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[]): void {
+export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[], cfg30 = false): void {
   w.u16(entries.length);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    w.u16(i); // idx — square slot (sub_5F08A0 → sub_50D35D slot lookup)
+    w.u16(i); // idx — square slot (sub_5F08A0 → sub_50D35D lookup; the caller
+    // guards `!= nullptr` at L436087 — an absent slot skips the stale-row
+    // removal, so sequential server idx 0..n-1 is always safe)
     w.u32(entry.sessionId); // v5 → CUser+32 (sub_4C42FB stores it)
-    writeUserSimpleInfo(w, entry);
+    writeUserSimpleInfo(w, entry, cfg30);
     // config(13) [str, u32] omitted — absent key → 0 (same caveat as config(30))
     w.u8(0); // v46 — 6-bit mask
     w.u8(0); // v43 — 5-bit mask

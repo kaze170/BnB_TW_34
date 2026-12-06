@@ -44,6 +44,8 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomQuickJoin: "none",
     roomDetail: "none",
     lobbyRoster: "none",
+    rosterGroup3: "none",
+    config30: "off",
     profile73: "none",
     lobbyState: "none",
     roomInvite: "none",
@@ -73,7 +75,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const rooms = new RoomRegistry();
   const peers = new Set<Connection>();
   const notifier = createRoomNotifier(cfg.roomList, peers, log);
-  const refresher = createRosterRefresher(cfg.lobbyRoster, peers, log);
+  const refresher = createRosterRefresher(cfg.lobbyRoster, cfg.rosterGroup3, cfg.config30, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
   registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
   registerLobbyHandlers(dispatcher, {
@@ -86,6 +88,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomQuickJoin: cfg.roomQuickJoin,
     roomDetail: cfg.roomDetail,
     lobbyRoster: cfg.lobbyRoster,
+    config30: cfg.config30,
     profile73: cfg.profile73,
     lobbyState: cfg.lobbyState,
     roomInvite: cfg.roomInvite,
@@ -3342,6 +3345,171 @@ describe("round S: profile answer + roster refresh push (§13.3/§13.13)", () =>
     } finally {
       a?.close();
       b?.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round BB: group3 240 push + config(30) form (§13.13)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Client entry sequence (314 → 64 → 297 → 11); mirror of round T's helper. */
+  async function enter(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+    existing?: ReturnType<typeof startHarness>,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log, existing);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    return { harness, client };
+  }
+
+  /** Skip one UserSimpleInfo row (sub_4C4D20 wire order); returns the name. */
+  function skipUSI(r: PayloadReader, cfg30 = false): string {
+    const name = r.str();
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    r.u32(); // +80
+    r.u32(); // +188
+    r.u32(); // +232
+    r.u32(); // +236
+    r.u8();
+    r.u32(); // +260
+    if (cfg30) expect(r.str()).toBe(""); // CONFIG_30=on str(+264)
+    r.u16();
+    r.u16();
+    r.u16();
+    return name;
+  }
+
+  test("ROSTER_GROUP3=push: S→C 240 on arrival / departure / disconnect (entry includes self)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", rosterGroup3: "push" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    let c: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(240);
+      expect(ra.reader.u8()).toBe(1); // pure push: the enterer gets its own row too
+      expect(skipUSI(ra.reader)).toMatch(/^Player\d+$/);
+      expect(ra.reader.remaining).toBe(0);
+
+      // Arrival: B enters → both A and B receive the 2-row list.
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(240);
+      expect(rb.reader.u8()).toBe(2); // A + B
+      const ra2 = await a.nextPacket();
+      expect(ra2.id).toBe(240);
+      expect(ra2.reader.u8()).toBe(2);
+
+      // Departure: B leaves the lobby (C→S 12 → stage 10) → A alone again.
+      b.sendPacket(12);
+      const ra3 = await a.nextPacket();
+      expect(ra3.id).toBe(240);
+      expect(ra3.reader.u8()).toBe(1);
+
+      // B disconnects at stage 10 → not a stage-11 member → no push.
+      b.close();
+      b = null;
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false);
+
+      // Arrival: C enters → A + C rows (B is gone).
+      const third = await enter({}, log, harness);
+      c = third.client;
+      const ra4 = await a.nextPacket();
+      expect(ra4.id).toBe(240);
+      expect(ra4.reader.u8()).toBe(2);
+      const rc = await c.nextPacket();
+      expect(rc.id).toBe(240);
+      expect(rc.reader.u8()).toBe(2);
+      expect(skipUSI(rc.reader)).toMatch(/^Player\d+$/); // A row
+      expect(skipUSI(rc.reader)).toMatch(/^Player\d+$/); // C row
+      expect(rc.reader.remaining).toBe(0);
+
+      // Disconnect: C hangs up while stage 11 → A alone again.
+      c.close();
+      c = null;
+      const ra5 = await a.nextPacket();
+      expect(ra5.id).toBe(240);
+      expect(ra5.reader.u8()).toBe(1);
+
+      expect(lines.some((l) => l.includes("group3 id240 push"))).toBe(true);
+      expect(lines.some((l) => l.includes("entered stage 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("left stage 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("disconnected"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROSTER_GROUP3 default off sends no 240 on membership changes (regression)", async () => {
+    const { log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false); // no group3 push on entry
+
+      const second = await enter({}, log, harness);
+      b = second.client;
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false); // no arrival push
+
+      b.sendPacket(12);
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false); // no departure push
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("CONFIG_30=on: S→C 72 rows carry the empty config(30) str(+264) (off = absent form)", async () => {
+    const { log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page", config30: "on" }, log);
+    let a: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72);
+      expect(ra.reader.u16()).toBe(0); // header
+      expect(ra.reader.u8()).toBe(1); // count (self)
+      expect(skipUSI(ra.reader, true)).toMatch(/^Player\d+$/);
+      expect(ra.reader.remaining).toBe(0);
+      // log records the knob state at startup (index.ts config line)
+    } finally {
+      a?.close();
       harness.stop();
     }
   });

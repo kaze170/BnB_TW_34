@@ -25,10 +25,12 @@
  */
 
 import type {
+  Config30Mode,
   LobbyRosterMode,
   LobbyStateMode,
   PostLobbyPush,
   Profile73Mode,
+  RosterGroup3Mode,
   RoomCreateMode,
   RoomInviteMode,
   RoomJoinMode,
@@ -42,7 +44,7 @@ import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
-import { writeId24, writeId328, writeId72, writeId78 } from "./protocol/roster.ts";
+import { writeId24, writeId240, writeId328, writeId72, writeId78 } from "./protocol/roster.ts";
 import { writeId73, writeId73Miss } from "./protocol/puserinfo73.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
@@ -136,6 +138,8 @@ export interface RosterRefresher {
 
 export function createRosterRefresher(
   mode: LobbyRosterMode,
+  group3: RosterGroup3Mode,
+  config30: Config30Mode,
   peers: Set<Connection>,
   log: { info(msg: string): void },
 ): RosterRefresher {
@@ -150,13 +154,37 @@ export function createRosterRefresher(
     }
     if (n > 0) log.info(`roster refresh id316 to ${n} lobby peer(s): ${reason}`);
   };
+  // Round BB (§13.13): group3 userid list. Unlike316 (a refetch command the
+  // enterer answers with its own C→S 64),240 is a pure push with no fetch —
+  // the enterer needs it too, so every current stage-11 peer receives the
+  // same capped list. Reader sub_4C5168 has no count clamp (3×380-byte slots)
+  // → writeId240 caps at 3 rows. Real event capture-needed; this mirrors the
+  // 316 stage-11 set-change hooks as the evidenced analog.
+  const pushGroup3 = (reason: string): void => {
+    if (group3 !== "push") return;
+    const targets = [...peers].filter((p) => p.clientStage === 11 && !p.isClosed);
+    if (targets.length === 0) return;
+    const entries = targets
+      .slice(0, 3)
+      .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
+    for (const p of targets) {
+      p.sendPacket(240, (w) => writeId240(w, entries, config30 === "on"));
+      p.log.info(`${p.ip} → S→C 240 group3 (${reason})`);
+    }
+    log.info(`group3 id240 push to ${targets.length} lobby peer(s) (${entries.length} rows): ${reason}`);
+  };
   return {
     stageChanged(conn, from, to) {
       if (to === 11 && from !== 11) refresh(conn, `${conn.playerName} entered stage 11`);
       else if (from === 11 && to !== 11) refresh(null, `${conn.playerName} left stage 11 → ${to}`);
+      if (to === 11 && from !== 11) pushGroup3(`${conn.playerName} entered stage 11`);
+      else if (from === 11 && to !== 11) pushGroup3(`${conn.playerName} left stage 11 → ${to}`);
     },
     disconnected(conn) {
-      if (conn.clientStage === 11) refresh(null, `${conn.playerName} disconnected`);
+      if (conn.clientStage === 11) {
+        refresh(null, `${conn.playerName} disconnected`);
+        pushGroup3(`${conn.playerName} disconnected`);
+      }
     },
   };
 }
@@ -331,6 +359,11 @@ export function registerLobbyHandlers(
      */
     lobbyRoster: LobbyRosterMode;
     /**
+     * UserSimpleInfo config(30) form (round BB, §13.13) — `on` emits the
+     * gated `str(+264)` in every UserSimpleInfo row (72/69/328 answers).
+     */
+    config30: Config30Mode;
+    /**
      * C→S 66 name/session click → S→C 73 profile answer (round S, §13.3) —
      * `auto` answers; `none` = absorb only (default).
      */
@@ -370,6 +403,7 @@ export function registerLobbyHandlers(
     roomQuickJoin,
     roomDetail,
     lobbyRoster,
+    config30,
     profile73,
     lobbyState,
     roomInvite,
@@ -406,7 +440,7 @@ export function registerLobbyHandlers(
         .filter((p) => p.clientStage === 11)
         .slice(index, index + 11)
         .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
-      conn.sendPacket(72, (w) => writeId72(w, index, entries));
+      conn.sendPacket(72, (w) => writeId72(w, index, entries, config30 === "on"));
       conn.log.info(`${conn.ip} → S→C 72 rosterPage: header=${index} count=${entries.length}`);
     }
   });
@@ -425,7 +459,7 @@ export function registerLobbyHandlers(
         .filter((p) => p.clientStage === 11)
         .slice(index, index + 11)
         .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
-      conn.sendPacket(69, (w) => writeId72(w, index, entries));
+      conn.sendPacket(69, (w) => writeId72(w, index, entries, config30 === "on"));
       conn.log.info(`${conn.ip} → S→C 69 group2Page: header=${index} count=${entries.length}`);
     }
   });
@@ -794,7 +828,7 @@ export function registerLobbyHandlers(
       const entries = [...peers]
         .filter((p) => p.clientStage === 20)
         .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
-      conn.sendPacket(328, (w) => writeId328(w, entries));
+      conn.sendPacket(328, (w) => writeId328(w, entries, config30 === "on"));
       conn.log.info(`${conn.ip} → S→C 328 squareList328: count=${entries.length} (sendSeed=${conn.sendSeed})`);
     }
   });

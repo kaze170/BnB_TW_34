@@ -18,6 +18,7 @@ import {
 import { buildGreetingFrame, parseGreetingFrame, stampForRow } from "../src/protocol/greeting.ts";
 import { PayloadReader, PayloadWriter } from "../src/protocol/primitives.ts";
 import { writeId85, writeId87, writeId88, writeId89 } from "../src/protocol/roomPushes.ts";
+import { writeId72, writeId240, writeId328 } from "../src/protocol/roster.ts";
 
 function hex(s: string): Uint8Array {
   const out = new Uint8Array(s.length / 2);
@@ -266,5 +267,79 @@ describe("slot-list push builders (PROTOCOL.md §13.7)", () => {
     expect(r.u8()).toBe(2); // +24
     expect(r.u8()).toBe(3); // +21
     expect(r.remaining).toBe(0);
+  });
+});
+
+describe("roster builders (PROTOCOL.md §13.13, round BB)", () => {
+  /** Read one UserSimpleInfo row in sub_4C4D20 wire order; returns the name. */
+  function readUSI(r: PayloadReader, cfg30 = false): string {
+    const name = r.str();
+    r.u8(); // +32
+    r.u8(); // +44
+    r.u32(); // +56
+    r.u16(); // +68
+    r.u32(); // +80
+    r.u32(); // +188
+    r.u32(); // +232
+    r.u32(); // +236
+    r.u8(); // +248
+    r.u32(); // +260
+    if (cfg30) expect(r.str()).toBe(""); // config(30) str(+264) — empty, unevidenced
+    r.u16(); // +288
+    r.u16(); // +292
+    r.u16(); // +296
+    return name;
+  }
+
+  test("id240 byte-exact: u8 count + UserSimpleInfo rows, capped at 3", () => {
+    const w = new PayloadWriter();
+    w.id(240);
+    writeId240(w, [
+      { name: "A", sessionId: 1 },
+      { name: "B", sessionId: 2 },
+      { name: "C", sessionId: 3 },
+      { name: "D", sessionId: 4 },
+      { name: "E", sessionId: 5 },
+    ]);
+    const r = new PayloadReader(w.bytes());
+    expect(r.id()).toBe(240);
+    expect(r.u8()).toBe(3); // reader sub_4C5168 clears 3×380 B with NO clamp → hard cap
+    expect(readUSI(r)).toBe("A");
+    expect(readUSI(r)).toBe("B");
+    expect(readUSI(r)).toBe("C");
+    expect(r.remaining).toBe(0);
+  });
+
+  test("config(30) form: CONFIG_30=on adds str(+264) after u32(+260) in every id72 row", () => {
+    const rows = [{ name: "P", sessionId: 7 }];
+    const off = new PayloadWriter();
+    off.id(72);
+    writeId72(off, 0, rows, false);
+    const on = new PayloadWriter();
+    on.id(72);
+    writeId72(on, 0, rows, true);
+    expect(on.bytes().length - off.bytes().length).toBe(2); // empty str = masked u16 len
+    const r = new PayloadReader(on.bytes());
+    expect(r.id()).toBe(72);
+    expect(r.u16()).toBe(0); // header
+    expect(r.u8()).toBe(1); // count
+    expect(readUSI(r, true)).toBe("P");
+    expect(r.remaining).toBe(0);
+    // off form stays the absent-key default (existing72 tests cover the full row)
+    const ro = new PayloadReader(off.bytes());
+    expect(ro.id()).toBe(72);
+    expect(ro.u16()).toBe(0);
+    expect(ro.u8()).toBe(1);
+    expect(readUSI(ro, false)).toBe("P");
+    expect(ro.remaining).toBe(0);
+  });
+
+  test("config(30) form threads through id328's embedded UserSimpleInfo", () => {
+    const rows = [{ name: "Q", sessionId: 9 }];
+    const off = new PayloadWriter();
+    writeId328(off, rows);
+    const on = new PayloadWriter();
+    writeId328(on, rows, true);
+    expect(on.bytes().length - off.bytes().length).toBe(2);
   });
 });

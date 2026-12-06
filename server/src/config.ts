@@ -85,6 +85,20 @@
  *                                 whenever the stage-11 set changes (arrival / departure /
  *                                 disconnect). 316 is the client's own "refetch" command
  *                                 (sub_59A573 → C→S 64) → the page stays live.
+ *   ROSTER_GROUP3        none | push                       (default none — PROTOCOL.md §13.13)
+ *                        none   → no group3 push
+ *                        push   → on every stage-11 set change push S→C 240
+ *                                 [u8 count≤3, count×UserSimpleInfo] to the current
+ *                                 stage-11 peers (entry includes the enterer) — the
+ *                                 client's reader sub_4C5168 clears exactly 3×380-byte
+ *                                 slots at obj+8388 then loops the count with NO clamp;
+ *                                 the real server's push event is capture-needed, so
+ *                                 this trigger is our evidenced analog of it
+ *   CONFIG_30            off | on                          (default off — PROTOCOL.md §13.13)
+ *                        off    → UserSimpleInfo omits the config(30) str(+264) after
+ *                                 u32(+260) — the absent-key form (S→C 72/69/240/328)
+ *                        on     → emit the str (empty; content unevidenced) so a
+ *                                 config(30)-on client keeps parse sync
  *   PROFILE_73          none | auto                        (default none — PROTOCOL.md §13.3)
  *                        none   → C→S 66 (name/session click) is only logged
  *                        auto   → answer with S→C 73 PUserInfoResult: target == this
@@ -177,6 +191,23 @@ export type RoomDetailMode = "none" | "success" | "fail";
  */
 export type LobbyRosterMode = "none" | "page" | "push";
 /**
+ * Group3 userid-list push (round BB, PROTOCOL.md §13.13): `none` (default) =
+ * no S→C 240 traffic; `push` = on every stage-11 set change (entry /
+ * departure / disconnect — the same hooks as the316 refresh) send
+ * S→C 240 `[u8 count≤3, count×UserSimpleInfo]` to the current stage-11
+ * peers. Consumers are display-only (lobby-enter string rederivation +
+ * userid name lookup) and the real server's push event is capture-needed.
+ */
+export type RosterGroup3Mode = "none" | "push";
+/**
+ * UserSimpleInfo config(30) form (round BB, PROTOCOL.md §13.13): both
+ * readers (`sub_4C4D20` lobby groups / `sub_4C42FB` square rows) gate an
+ * extra `str(+264)` after `u32(+260)` on `sub_6550AD(30)` (absent key → 0).
+ * `off` (default) = the absent-key form; `on` = emit the str (empty — the
+ * field's content is unevidenced) so a config(30)-on client stays in sync.
+ */
+export type Config30Mode = "off" | "on";
+/**
  * Profile answer (round S, PROTOCOL.md §13.3): C→S 66 → S→C 73.
  * `none` (default) = absorb + log; `auto` = answer with the evidenced body
  * (present=1 + a7 MyPage/UserPage discriminator; unknown target → present=0
@@ -233,6 +264,8 @@ export interface ServerConfig {
   roomQuickJoin: RoomQuickJoinMode;
   roomDetail: RoomDetailMode;
   lobbyRoster: LobbyRosterMode;
+  rosterGroup3: RosterGroup3Mode;
+  config30: Config30Mode;
   profile73: Profile73Mode;
   lobbyState: LobbyStateMode;
   roomInvite: RoomInviteMode;
@@ -309,6 +342,14 @@ export function loadConfig(): ServerConfig {
   if (profile73 !== "none" && profile73 !== "auto") {
     throw new Error("PROFILE_73 must be none|auto");
   }
+  const rosterGroup3 = envStr("ROSTER_GROUP3", "none");
+  if (rosterGroup3 !== "none" && rosterGroup3 !== "push") {
+    throw new Error("ROSTER_GROUP3 must be none|push");
+  }
+  const config30 = envStr("CONFIG_30", "off");
+  if (config30 !== "off" && config30 !== "on") {
+    throw new Error("CONFIG_30 must be off|on");
+  }
   const lobbyState = envStr("LOBBY_STATE", "none");
   if (lobbyState !== "none" && lobbyState !== "id78") {
     throw new Error("LOBBY_STATE must be none|id78");
@@ -348,6 +389,8 @@ export function loadConfig(): ServerConfig {
     roomQuickJoin: roomQuickJoin as RoomQuickJoinMode,
     roomDetail: roomDetail as RoomDetailMode,
     lobbyRoster: lobbyRoster as LobbyRosterMode,
+    rosterGroup3: rosterGroup3 as RosterGroup3Mode,
+    config30: config30 as Config30Mode,
     profile73: profile73 as Profile73Mode,
     lobbyState: lobbyState as LobbyStateMode,
     roomInvite: roomInvite as RoomInviteMode,

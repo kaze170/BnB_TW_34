@@ -448,7 +448,7 @@ The client's own three-table **receive** pipeline (general `dword_9222A8` → ga
 | C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
 | Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
 | d1 (CRC32) frames | unused on TCP | documented for completeness only |
-| Capture-needed micro-ids | **open → notes** | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404), 105/106 (ChoosePeriod picker / empty ping), 392/394 (square sends), 65/70/74/81 (profile/social/shop single-sites) — all characterized in `notes_census_gaps.txt` (sections B/C) but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
+| Capture-needed micro-ids | **open → notes** (2994 resolved round BB) | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404) — **resolved round BB: local-only, sends nothing** (chain: vt+404 = inherited `CChatStage::sub_4C7378` under `CPrepareStage: …→CChatStage→…` → `sub_4C627A` local flags + `vt+288` = `CStage::sub_4DB40D` local-cursor store `sub_676AC0(dword_8D1AD0)` + `sub_457C65` UI — zero `CSendPacket`/write-helpers in the whole chain; never registered by design). Still open: 105/106 (ChoosePeriod picker / empty ping), 392/394 (square sends), 65/70/74/81 (profile/social/shop single-sites) — all characterized in `notes_census_gaps.txt` (sections B/C) but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
 ---
 
 ## 12. Post-login game flow (traced in `CA.exe.c`)
@@ -947,8 +947,12 @@ u32(+188) · u32(+232) · u32(+236) · u8(+248) · u32(+260) ·
 
 - **config(30)** = `sub_6550AD(30)` → `CNewConfig` map lookup — **absent key
   returns 0** (`sub_654FE8`, L530839), so default clients omit the str; no
-  capture settles the TW default → the reference server sends the off-form (a
-  config(30)-on client desyncs the tail — `LOBBY_ROSTER` knob, default off).
+  capture settles the TW default → the reference server defaults to the
+  off-form and ships the on-form behind **`CONFIG_30=on`** (round BB; empty
+  str, content unevidenced). The gate lives in **both** readers —
+  `sub_4C4D20` (L175400, lobby groups 72/69/240) and `sub_4C42FB` (L174899,
+  the 328 square-row embedding) — so one knob covers every packet that
+  embeds a UserSimpleInfo.
 - **`sub_6214E5()`** = `sub_62132B() ∈ {120, 121}` (L483147) — false in the
   lobby, so the trailing u16 is absent.
 - Derived client-side only: +92 = table lookup keyed by +80 (`sub_63812B` →
@@ -969,9 +973,27 @@ tracing below) — a uniform fill makes any read correct.
 (group-2, byte-identical body: header echo + stage-11 rows, cap 11) —
 though a real TW client never asks (§7.4 forces id4 `count = 0` → session
 list 0 → the enter-time gate skips 79; S→C 296/298 would prompt the fetch
-via the `sub_59A573` listener but still hit that gate). 240/256 are not
-pushed (group3's consumers are mapped — see below — but its server-side
-push event is capture-needed; 256 stays a TW no-op).
+via the `sub_59A573` listener but still hit that gate).
+
+**Round BB — group3 push + config(30) form**: **S→C 240 now ships behind
+`ROSTER_GROUP3=none|push` (default `none`)** — on every stage-11 set change
+(entry / departure / disconnect — the same hooks as the `LOBBY_ROSTER=push`
+refresh) the server sends `[u8 count, count×UserSimpleInfo]` to the current
+stage-11 peers; the enterer is included because 240 is a pure push with no
+client fetch. Reader evidence: `sub_4C5168` (L175571) clears exactly
+**3×380-byte slots** at obj+8388 (`for (i = 3; …)` stride 95 dwords) and
+then loops the count **without a clamp** (L175581–175594) → the builder caps
+at **3 rows** (first-3 peers in insertion order), so a larger peer set can
+never overrun the client's buffer. The real server's push event remains
+capture-needed — this trigger is our evidenced analog. **S→C 256 stays
+unpushed**: its loop bound is the *client's* own session-list size
+(`sub_66249E(dword_8D1810)`), unknowable server-side, and with that list 0
+(TW, §7.4) a push would be a no-op at best. The **config(30) tail** now has
+a knob too: **`CONFIG_30=off|on` (default `off`)** — `on` emits the gated
+`str(+264)` after `u32(+260)` in every UserSimpleInfo (72/69/240/328; empty
+string, content unevidenced). Both readers gate it identically:
+`sub_4C4D20` (lobby groups, L175400) and `sub_4C42FB` (the square-row
+embedding, L174899) — `if (sub_6550AD(30) != 0)` → u32+str, else u32 alone.
 
 **Invite relay**: `ROOM_INVITE=none|relay` (default `none`) — `relay`
 forwards C→S 21 to the connection whose `playerName` matches the request's
@@ -1176,7 +1198,11 @@ Test vector (default one-row table, name `Channel`, twelve fields 0) — raw str
 ```
 u16 count                          (sub_5F08BF L436859)
 per row:
-  u16 idx                          (sub_5F08A0 → sub_50D35D square-slot lookup)
+  u16 idx                          (sub_5F08A0 → sub_50D35D square-slot lookup;
+                                    the caller guards `!= nullptr` at L436086–87 —
+                                    an absent slot skips the stale-row removal, so
+                                    sequential server idx 0..n-1 is always safe;
+                                    round BB closed the "idx nullptr" doubt here)
   u32                              (L436085 → CUser+32, sub_4C42FB stores it)
   UserSimpleInfo                   (sub_4C42FB — same 15-field sequence as the
                                     S→C 72 row, sub_4C4D20 cross-check:

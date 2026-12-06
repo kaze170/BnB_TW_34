@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 189 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (27 knobs) + square entry 100→368 + square player list 328/367 + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 189 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (29 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -46,6 +46,8 @@ Configuration (environment variables, see `src/config.ts`):
 | `ROOM_QUICKJOIN` | `none` | C→S 77 quick-join branch (PROTOCOL.md §13.11 — **any mode**: flag61 off → 8 AutoJoin / 2 QuickJoin, flag61 on → picker enum 0..7 (All/Default/NpcBattle/AIBattle/Rehab/Hedgehog/FlagHunt/TimeBomb); the only 77 builder `sub_4E86E4` is called only from autojoin senders): `none` = fall through to `ROOM_LEAVE` (legacy model); `success` = pick the lowest **empty password-less** room → member added, stage 12, S→C 84 `[u8 0, u16 slot, u32 sessionId, u8 0, u8 0]` + id88 members broadcast (joiner excluded); no open room → 84 `[u8 2]` CantFindEmptyRoom (stage unchanged); `fail` = always 84 `[u8 2]` |
 | `ROOM_DETAIL` | `none` | C→S 67 room-detail request `u16 roomNo, u32 sessionId` → S→C 86 (PROTOCOL.md §13.7/§13.8; senders = lobby cmd 2600+i `sub_4E3EEB` + row action `sub_4E70F2`): `none` = log only; `success` = validate slot+sid → `86 [u8 1, 8×seat, u32]` where each occupied seat is `u8 1, u8 0, str name, u16 0, u8 0, u8 0` (member insertion order = seat order; empty seats = `u8 0`; player names empty — game-logic layer) and the trailing u32 = 0 (unnamed); invalid slot/sid → `86 [u8 0]` NotValidRoomInfo; `fail` = always `86 [u8 0]` |
 | `LOBBY_ROSTER` | `none` | lobby roster page fill (PROTOCOL.md §13.13): `none` = log the C→S 64 page fetch only; `page` = answer with S→C 72 `[u16 header, u8 count, count×UserSimpleInfo]` — entries are the connections currently in stage 11 (peers insertion order, requester included, page = `index..index+10`, capacity 11), names are server-minted `Player{n}` (no credential packet exists, §7) and every id-bearing u32 carries the connection's player sessionId; `push` (round S) = everything `page` does **plus** a bare S→C 316 `[u16 0]` (the client's own refetch command → C→S 64 → S→C 72) to the other stage-11 peers whenever the stage-11 set changes (entry / departure / disconnect — `Connection.setClientStage` + `ServerCtx.onDisconnected` hooks). Round AA: `page`/`push` also answer the **C→S 79 group-2 fetch with S→C 69** (same body — header echo + stage-11 rows, cap 11; §13.13) though a real TW client never asks (session-list gate, §7.4 id4 count=0). Byte-exact under the client's default config(30)=off — a config(30)-on client desyncs the entry tail (no capture settles the TW default) |
+| `ROSTER_GROUP3` | `none` | group3 userid-list push (PROTOCOL.md §13.13, round BB): `none` = no S→C 240 traffic; `push` = on every stage-11 set change (entry / departure / disconnect — the same hooks as the `LOBBY_ROSTER=push` refresh) send **S→C 240** `[u8 count, count×UserSimpleInfo]` to the current stage-11 peers (the enterer is included —240 is a pure push with no client fetch; count capped at **3** because the client's reader `sub_4C5168` clears exactly 3×380-byte slots at obj+8388 and then loops the count **without a clamp**). Consumers are display-only (lobby-enter string rederivation + userid name lookup); the real server's push event is capture-needed, so this trigger is our evidenced analog |
+| `CONFIG_30` | `off` | UserSimpleInfo config(30) form (PROTOCOL.md §13.13, round BB): both readers (`sub_4C4D20` lobby groups / `sub_4C42FB` square rows) gate an extra `str(+264)` after `u32(+260)` on the client's `sub_6550AD(30)` (absent key → 0). `off` (default) = the absent-key form (byte-exact for a default client); `on` = emit the str (empty — content unevidenced) in every UserSimpleInfo (S→C 72/69/240/328) so a config(30)-on client keeps parse sync. No capture settles the TW client's config(30) default |
 | `PROFILE_73` | `none` | profile answer (PROTOCOL.md §13.3, round S): `none` = absorb + log the C→S 66 name/session click; `auto` = answer with the full S→C 73 `PUserInfoResult` body (reader `sub_4374A5`, builder `src/protocol/puserinfo73.ts`) — target == own minted `playerName` → `present=1, a7=1` (MyPage dialog, arms the `dword_8D89E8` 316 listener) + `a8` = session slot (peers insertion order, TW solo = 0); target == any connected `playerName` → `present=1, a7=0` (UserPage → auto C→S 292, absorbed) with no `a8` byte; unknown target → `[u32 0]` = the client's evidenced **NotRegisteredId box** (real miss semantics). All other fields 0/"" with the config(4)/config(8)/config(30) blocks omitted (absent-key default; config-on client desyncs the tail) |
 | `LOBBY_STATE` | `none` | lobby-state field map (PROTOCOL.md §13.14, round T): `none` = no push; `id78` = on every lobby entry (C→S 297) push S→C 78 `[u32 count, count×(u32 key, str value)]` with all connected players as `(playerSessionId → playerName)` — the client clears + refills its id→string map (`sub_649EB8`; display-string / name carrier for profile & dialog lookups) and replies `C→S 9 [u32]` (first push only — stage+97 latch, absorbed as `loginState9`) + `C→S 82 [empty]` (always, absorbed `lobbyState82`) + `C→S 365 [empty]` (client config25, absorbed `lobbyFlag365`) — the reply absorbs stay registered even when the knob is off. Real-server trigger/content = capture-needed |
 | `ROOM_INVITE` | `none` | C→S 21 invite relay (PROTOCOL.md §13.4/§13.13): `none` = absorb + log only (round P); `relay` = forward to the connection whose minted `playerName` matches, delivering S→C 24 `[u16 room.slot, u32 room.sessionId, str inviterName, str room.password]` (flag0 shape; inviter's room via `RoomRegistry.findByMember`) to the target — unknown name / self-target / inviter roomless → warn, no push (no evidenced ack either) |
@@ -64,7 +66,7 @@ Configuration (environment variables, see `src/config.ts`):
   (sub_6F2360..6F2590), chunk masks (sub_6F2900/6F2AB0), S-box inverses (CA.exe 0x4CE480).
 - **frames** (`frame.test.ts`): greeting frame bytes, d2/d3 stamp+CRC encode/decode,
   masked payload primitives.
-- **config validation** (`config.test.ts`, rounds X/Y): the full 27-knob default
+- **config validation** (`config.test.ts`, rounds X/Y): the full 29-knob default
   object, every enum/range/integer rejection path with its exact error message,
   valid edge values (`CHANNEL_TABLE=id79|id10`, `SQUARE_ENTRY=id100`,
   `SEND_ID67` variants, `ROW=15`, timeout 0), empty-string fallbacks, and a
@@ -265,6 +267,20 @@ Configuration (environment variables, see `src/config.ts`):
   client never asks (§7.4 id4 count=0 → session list 0 → the enter-gate
   skips 79), and the old “S→C 3” attribution was a step-number misfile
   corrected in place (§13.13).
+  Round BB closes two more §13.13 open items: **`ROSTER_GROUP3=push`**
+  ships the S→C 240 group3 userid list (byte-exact `[u8 count≤3,
+  count×UserSimpleInfo]`, entry includes the enterer, same stage-11
+  set-change hooks as the 316 refresh, knob-off silence) and
+  **`CONFIG_30=on`** ships the config(30) `str(+264)` form in every
+  UserSimpleInfo (72/69/240/328 — both readers `sub_4C4D20`/`sub_4C42FB`
+  gate it on `sub_6550AD(30)`; the str's content stays unevidenced, so it
+  is sent empty). The round also resolves two carried doubts: **C→S 2994
+  sends nothing** (prepare sibling `case 0xBBA` → vt+404 = inherited
+  `CChatStage::sub_4C7378` → local flag/UI stores — zero packet
+  construction anywhere in the chain, hence never registered by design)
+  and the **square idx nullptr** doubt (the 328 row reader guards
+  `sub_50D35D != nullptr` at L436087 — an absent slot skips the stale-row
+  removal, so sequential server idx 0..n-1 is always safe).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -306,16 +322,19 @@ Configuration (environment variables, see `src/config.ts`):
 
 - **Roster follow-ups (round R)**: the invite relay itself ships behind
   `LOBBY_ROSTER=page` + `ROOM_INVITE=relay` (§13.13), but three gaps remain —
-  (a) group2 now ships (S→C 69 behind `LOBBY_ROSTER=page`, round AA — with
-  the correction that the old "S→C 3" attribution was a step-number misfile);
-  still open: S→C 240 (group3 — consumers mapped round AA: lobby-enter
-  refresh + userid name-lookup; no client fetch exists, so the server-side
-  push event is capture-needed), S→C 256 (session-keyed, TW no-op while the
-  session list is 0); (b) the *real* server's roster-refresh
-  trigger is still unevidenced — the reference server ships its own behind
-  `LOBBY_ROSTER=push` (bare S→C 316 on stage-11 set changes, round S);
-  (c) a client with config(30) on parses an extra str in
-  every entry — needs a real-client capture. Round Q's registrar dead-ends
+  (a) group2 ships (S→C 69 behind `LOBBY_ROSTER=page`, round AA — with
+  the correction that the old "S→C 3" attribution was a step-number
+  misfile) and group3 ships (S→C 240 behind `ROSTER_GROUP3=push`, round BB
+  — trigger = the evidenced stage-11 set-change analog; the *real* server's
+  push event is still capture-needed); still open: S→C 256 (session-keyed —
+  the loop bound is the client's own session-list size, unknowable
+  server-side; TW no-op while that list is 0); (b) the *real* server's
+  roster-refresh trigger is still unevidenced — the reference server ships
+  its own behind `LOBBY_ROSTER=push` (bare S→C 316 on stage-11 set
+  changes, round S); (c) the config(30) tail now has a knob
+  (`CONFIG_30=on` ships the empty str, round BB) — what still needs a
+  real-client capture is the TW default (which form is correct) and the
+  str's content. Round Q's registrar dead-ends
   (`sub_4DC534` no callers, `sub_4DC567` = known S→C 237 state fill) are
   recorded in `notes_census_gaps.txt`.
 - **Census blind spot ids 2–63** (round Q): `notes_c2s_census.txt` started at
@@ -355,10 +374,10 @@ Configuration (environment variables, see `src/config.ts`):
   username/password), so `verifyAccount()` in `db.ts` stays an unwired scaffold
   and login attempts record `ok=true` only. Revisit only if a real-server
   capture surfaces a credential-bearing packet.
-- **Click/profile pairing**: C→S 66 is absorbed; round L evidenced the answer
-  shape (S→C 73 → page dialogs + auto C→S 292, §13.3) but no client-side wait
-  times it — if a real-server capture pins the response timing/body, wire a
-  knob for it (and decide whether 292 needs a reply).
+- **Click/profile pairing**: C→S 66 is answered behind **`PROFILE_73=auto`**
+  (round S — the full S→C 73 body, §13.3); what stays capture-needed is the
+  *timing* (no client-side wait evidences when the real server responds) and
+  whether the auto **C→S 292** needs a reply (absorbed either way).
 - **Slot-stage responses**: C→S 85–104 are absorbed (§13.12), but no client
   wait evidences what the reference server answers (start-game 93, slot
   setters 85–92, …) — a real-server capture would settle it. (C→S 100's

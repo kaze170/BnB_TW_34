@@ -3,7 +3,7 @@
  * untested" gap; PROTOCOL.md §10 / server/README knob table).
  *
  * `loadConfig()` reads `process.env` directly, so every test saves and
- * restores the 27 knob keys it touches — order-independent and safe for the
+ * restores the 29 knob keys it touches — order-independent and safe for the
  * shared bun-test process.
  */
 import { describe, expect, test } from "bun:test";
@@ -30,6 +30,8 @@ const KNOB_KEYS = [
   "ROOM_QUICKJOIN",
   "ROOM_DETAIL",
   "LOBBY_ROSTER",
+  "ROSTER_GROUP3",
+  "CONFIG_30",
   "PROFILE_73",
   "LOBBY_STATE",
   "ROOM_INVITE",
@@ -65,7 +67,7 @@ function withEnv(overrides: Record<string, string>, fn: () => void): void {
 }
 
 describe("config validation (round X)", () => {
-  test("defaults: the full 26-knob object with no env set", () => {
+  test("defaults: the full 29-knob object with no env set", () => {
     withEnv({}, () => {
       expect(loadConfig()).toEqual({
         host: "0.0.0.0",
@@ -86,6 +88,8 @@ describe("config validation (round X)", () => {
         roomQuickJoin: "none",
         roomDetail: "none",
         lobbyRoster: "none",
+        rosterGroup3: "none",
+        config30: "off",
         profile73: "none",
         lobbyState: "none",
         roomInvite: "none",
@@ -112,6 +116,8 @@ describe("config validation (round X)", () => {
     ["ROOM_QUICKJOIN", "maybe", "ROOM_QUICKJOIN must be none|success|fail"],
     ["ROOM_DETAIL", "maybe", "ROOM_DETAIL must be none|success|fail"],
     ["LOBBY_ROSTER", "push2", "LOBBY_ROSTER must be none|page|push"],
+    ["ROSTER_GROUP3", "push2", "ROSTER_GROUP3 must be none|push"],
+    ["CONFIG_30", "maybe", "CONFIG_30 must be off|on"],
     ["PROFILE_73", "full", "PROFILE_73 must be none|auto"],
     ["LOBBY_STATE", "id79", "LOBBY_STATE must be none|id78"],
     ["ROOM_INVITE", "broadcast", "ROOM_INVITE must be none|relay"],
@@ -143,6 +149,8 @@ describe("config validation (round X)", () => {
     withEnv({ CHANNEL_TABLE: "id10" }, () => expect(loadConfig().channelTable).toBe("id10"));
     withEnv({ SQUARE_ENTRY: "id100" }, () => expect(loadConfig().squareEntry).toBe("id100"));
     withEnv({ LOBBY_ROSTER: "push" }, () => expect(loadConfig().lobbyRoster).toBe("push"));
+    withEnv({ ROSTER_GROUP3: "push" }, () => expect(loadConfig().rosterGroup3).toBe("push"));
+    withEnv({ CONFIG_30: "on" }, () => expect(loadConfig().config30).toBe("on"));
     withEnv({ SEND_ID67: "true" }, () => expect(loadConfig().sendId67).toBe(true));
     withEnv({ SEND_ID67: "false" }, () => expect(loadConfig().sendId67).toBe(false));
     withEnv({ SEND_ID67: "1" }, () => expect(loadConfig().sendId67).toBe(true));
@@ -162,8 +170,8 @@ describe("config validation (round X)", () => {
     });
   });
 
-  test("KNOB_KEYS stays 1:1 with the README knob table (27)", () => {
-    expect(KNOB_KEYS).toHaveLength(27);
+  test("KNOB_KEYS stays 1:1 with the README knob table (29)", () => {
+    expect(KNOB_KEYS).toHaveLength(29);
     const rows = readFileSync(new URL("../README.md", import.meta.url), "utf8")
       .split("\n")
       .filter((l: string) => l.startsWith("| `"));
