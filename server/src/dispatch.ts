@@ -737,6 +737,62 @@ export function registerLobbyHandlers(
     }
   });
 
+  // C→S 21 = invite request (round P, §13.4): four senders — CPrepareStage
+  // L227619 / CChattingStage L190855 / CExchangeStage L403772 build
+  // [u16, u32, str] (the mgr1814 selection triple: sub_62BE5E u16,
+  // sub_62A5A9 sessionId, selected name) and CNMPopupDlg's InviteToRoom /
+  // InviteToChat menu item (sub_6747FF case, L558625) — chat/prepare/exchange
+  // also append a u8 kind (1=chat-stage, 0=exchange; parse by remaining).
+  // CantInviteSelf guards self-targeting. Intended server action = relay
+  // S→C 24 (mapped §13.4) — open until the lobby roster gives connections
+  // names/sessionIds to target by; for now absorb + log.
+  // Gate [11,12,16,17,18]: the popup opens over chat-capable stages (the
+  // lobby dispatch runs through CChatStage, §13.4) and the direct senders are
+  // prepare/chat/exchange (18 inherits prepare's method).
+  dispatcher.register(
+    21,
+    "inviteRequest21",
+    (conn, reader) => {
+      try {
+        const row = reader.u16();
+        const sessionId = reader.u32();
+        const name = reader.str();
+        let kind = "";
+        if (reader.remaining === 1) kind = ` kind=${reader.u8()}`;
+        else if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+        conn.log.info(`${conn.ip} C→S 21 inviteRequest21: row=${row} sessionId=${sessionId} name="${name}"${kind}`);
+      } catch (e) {
+        if (e instanceof PayloadError) {
+          conn.log.warn(`${conn.ip} C→S 21 inviteRequest21: malformed (${e.message})`);
+          return;
+        }
+        throw e;
+      }
+    },
+    [11, 12, 16, 17, 18],
+  );
+
+  // C→S 71 = selection echo (round P, §13.4): sub_4C6177 stores a1 at
+  // stage+84 and sends [u8] — sub_720A40 is the u8 writer (proven by 66's
+  // type/idx bytes; the census's [u32] was a mis-derivation). Callers: the
+  // S→C 24 invite handler (channel flag128 only, stage-code -1 guard), the
+  // chat-processing pair with 70 (same guard), and CSelectUserDlg OK
+  // (L212717). None fire against this server yet → absorb, ungated (the
+  // guards live in sub_62F67C's code space, not the tracker's).
+  dispatcher.register(71, "userSelect71", (conn, reader) => {
+    try {
+      const v = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 71 userSelect71: v=${v}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 71 userSelect71: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  });
+
   // C→S 9 = login-state ack (round O, §7.4): the client sends it with a u32
   // (sub_65CC09(dword_8D275C), an opaque per-server value) right after a
   // successful S→C 4 login result (sub_5D5042 → sub_5D346B L413563) and after

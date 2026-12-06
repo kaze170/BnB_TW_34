@@ -1898,6 +1898,84 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+  test("inviteRequest21: [u16,u32,str] and +u8 kind shapes parse; malformed warns", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      // prepare/popup shape (no trailing u8)
+      c.sendPacket(21, (w) => {
+        w.u16(3); // selection row
+        w.u32(0x11223344); // selection sessionId
+        w.str("Alice"); // selected name
+      });
+      // chat/exchange shape (u8 kind appended)
+      c.sendPacket(21, (w) => {
+        w.u16(5);
+        w.u32(0x55667788);
+        w.str("Bob");
+        w.u8(1); // kind: chat-stage
+      });
+      await Bun.sleep(100);
+      expect(
+        lines.some((l) =>
+          l.includes('C→S 21 inviteRequest21: row=3 sessionId=287454020 name="Alice"'),
+        ),
+      ).toBe(true);
+      expect(
+        lines.some((l) => l.includes('C→S 21 inviteRequest21: row=5 sessionId=1432778632 name="Bob" kind=1')),
+      ).toBe(true);
+      // malformed: stray byte after the string → warn, kept
+      c.sendPacket(21, (w) => {
+        w.u16(1);
+        w.u32(2);
+        w.str("X");
+        w.u8(9);
+        w.u8(9);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 21 inviteRequest21: malformed"))).toBe(true);
+      expect(c.isConnected()).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // absorb-only: relay awaits the roster
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("userSelect71: [u8] selection echo absorbed, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      c.sendPacket(71, (w) => w.u8(7));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 71 userSelect71: v=7"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(c.isConnected()).toBe(true);
+      // trailing byte → malformed warn
+      c.sendPacket(71, (w) => {
+        w.u8(1);
+        w.u8(2);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 71 userSelect71: malformed"))).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
   test("sessionClick305: empty absorbed before the type-1 66 click, no response", async () => {
     const { lines, log } = captureLog();
     const harness = startHarness({ postLogin: "id13" }, log);

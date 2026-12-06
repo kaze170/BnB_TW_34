@@ -7,6 +7,12 @@ the reference server already implements and were absorbed this round.
 
 A. ABSORBED THIS ROUND
 ----------------------
+- C→S 21 (round P) — inviteRequest21, gate [11,12,16,17,18]: NOT IN THE
+  ORIGINAL CENSUS (its id filter skipped 2..63 except 1 — a blind spot; the
+  line was inserted into notes_c2s_census.txt). Four senders, two shapes:
+  [u16 selection, u32 sessionId, str name] (prepare L227619, popup L558625)
+  / + u8 kind (chat L190855 =1, exchange L403772 =0). Server action would be
+  an S→C 24 relay (mapped this round, §13.4) — relay open (roster needed).
 - C→S 305 [empty] — sessionClick305, ungated.
   Sender: CStage::sub_4DE3F0 (L197557, census ×1). Order inside the sender:
   config gate dword_8D1AD0+428 → row resolve (a3==0xFFFF ? sub_4DB9D0(0)
@@ -36,9 +42,13 @@ B. NOT ABSORBED — triggers our server never sends
   sub_58D1EB sends 293/68/296 re-id + L182085/L196565/L368766), 293, 291
   (shop), 296 — round L documented.
 - Social/chat replies (need S→C pushes we don't send):
-  70 ×3 + 71 [u32] — chat processing (sub_4D185E L186415 sends 71+70
-  together), invite dialog S→C24 reply (sub_4EA384 L207821 → 71 [u8]),
-  CSelectUserDlg OK (sub_4F0B87 L212717 → 71 [u32 index]).
+  70 ×3 = [u8, str] (sub_4D185E L186415 region: ctor70 + u8 1 + str) — chat
+  processing pairs it with 71; invite dialog S→C24 reply (flag128 only) and
+  CSelectUserDlg OK (L212717) also fire 71. **71 = [u8]** — ROUND-P
+  CORRECTION: sub_720A40 is the u8 writer (66's type/idx bytes prove it;
+  the earlier [u32] claim mis-derived it from the VT slot) — 71 is now
+  ABSORBED as userSelect71 (round P), 70 stays documented-only (its trigger
+  is an S→C chat push we don't send).
   72 [u8,u8,u8,count×str] + re-id 16 [u8,count×str] (sub_4C2765 L173288,
   dword_8D1934 instance manager) — chat-instance family.
   74 [u8,u8] (sub_67698A L560413; 4 callers L355867/L362967/L471361/

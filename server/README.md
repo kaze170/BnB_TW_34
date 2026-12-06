@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 138 tests (crypto vectors + full TCP handshake + id4 login result + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 140 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -169,6 +169,16 @@ Configuration (environment variables, see `src/config.ts`):
   sender). Caveats documented in §7.4: bitmask-bit5 clients silently skip the
   body (no capture settles bit5), bit1 clients overrun the omitted tail byte
   to 0.
+- **invite pair mapped + two absorbs** (round P): **C→S 21 invite request**
+  (`inviteRequest21`, gate `[11,12,16,17,18]` — prepare/chat/exchange senders +
+  the CNMPopupDlg InviteToRoom/InviteToChat menu; `[u16,u32,str]` with an
+  optional trailing `u8 kind` parsed by remaining) and **C→S 71**
+  (`userSelect71`, `[u8]` — the census's `[u32]` was wrong: `sub_720A40` is
+  the u8 writer, proven by 66's type/idx bytes). The matching **S→C 24
+  invite push** is fully mapped (§13.4): ReceiveInvite dialog → accept →
+  joinable+sessionId gates (RoomDestroyed) → dialog-path 76 with the invite
+  password, which `join76.ts` already parses. The server does **not** relay 21
+  yet — targeting needs lobby-roster names/sessionIds (open).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
