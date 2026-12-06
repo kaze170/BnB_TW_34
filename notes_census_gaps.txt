@@ -55,10 +55,15 @@ B. NOT ABSORBED — triggers our server never sends
   L476653) — type/record state report on the dword_91D134 table.
   81 ×2 (L350898 shop-region, L422698), 64-family extras, 300-313 social,
   338-367 misc — not in mapped flows.
-- Lobby-state replies (need S→C 78/100 pushes we don't send):
-  82 [empty] (sub_4DB48D L194818 — the S→C78 reply), 365 (flag25 branch),
-  9 [u32] (same handler; census missed it — arg-form ctor), 368 ×5
-  (square arrival reply to S→C100).
+- Lobby-state replies: RESOLVED round T for the 78 family — S→C78 mapped
+  (§13.14: [u32 count, count×(u32,str)], sub_649EB8 clear+fill), knob
+  LOBBY_STATE=id78 pushes it on lobby entry, and 82/365 are absorbed
+  (lobbyState82 / lobbyFlag365; 9 was already loginState9). Still open:
+  368 ×5 (square arrival reply to S→C100; stage 20 unreachable), S→C79
+  channel-table update (needs the C→S9 opaque echo + sub_65CE39 blob),
+  S→C7 channel directive → C→S6 session-list upload (characterized
+  §13.14 — needs capture-verified field values before a push: bad params
+  → CantConnectChannel box, local gate fail → PostQuitMessage).
 - Square (Task M): 392 ×1, 394 ×2 — alongside 391; no flow evidence yet.
 - In-match game logic (left to the game-logic layer):
   109 ×5 (CGOGameBomb/CGOGameBomber GO sync + sub_51A58A/sub_44BDB6/

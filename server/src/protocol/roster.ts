@@ -1,5 +1,6 @@
 /**
- * Lobby roster + invite push builders (round R, PROTOCOL.md §13.13):
+ * Lobby roster + invite push builders (round R, PROTOCOL.md §13.13;
+ * round T adds S→C 78, §13.14):
  *
  *   S→C 72 roster page   reply to the C→S 64 page fetch (sub_4C4798):
  *                        [u16 header, u8 count, count × UserSimpleInfo]
@@ -9,6 +10,11 @@
  *                        ReceiveInvite; accept validates u16 < slotCount,
  *                        joinable triple, slot.sessionId == u32, then joins
  *                        with the invite password (dialog-path 76).
+ *   S→C 78 field map     [u32 count, count×(u32 key, str value)] — sub_649EB8
+ *                        clears the dword_8D1790 map first, then inserts each
+ *                        pair; the client answers C→S 9 [u32] (first push,
+ *                        stage+97 latch) + C→S 82 [empty] (+365 with
+ *                        config(25)) — §13.14.
  *
  * UserSimpleInfo entry = sub_4C4D20's read order (wire):
  *   str name, u8, u8, u32, u16, u32, u32, u32, u32, u8, u32,
@@ -76,4 +82,19 @@ export function writeId24(
   w.u32(roomSessionId);
   w.str(inviterName);
   w.str(password);
+}
+
+/** One field-map entry (S→C 78): opaque u32 key → display string. */
+export interface FieldMapEntry {
+  key: number;
+  value: string;
+}
+
+/** S→C 78 — lobby-state field map (§13.14): the client clears + refills. */
+export function writeId78(w: PayloadWriter, entries: readonly FieldMapEntry[]): void {
+  w.u32(entries.length);
+  for (const e of entries) {
+    w.u32(e.key);
+    w.str(e.value);
+  }
 }

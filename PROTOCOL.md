@@ -550,7 +550,7 @@ No client-side wait pairs any entry packet with a reply; the lobby renders from 
 - the **73 ↔ 297 entry pairing is inferred** (packet name + enter timing), not proven by a client-side wait — but the **66 ↔ 73 profile pairing is semantically evidenced** (round L): the answer drives `sub_4DDDCB`'s UI (`present=0` → "NotRegisteredId" box, `a7=0` → `CUserPageDialog` + auto C→S 292, `a7=1` → `CMyPageDialog`); a real-server capture would still settle the entry-push question;
 - minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly. **Round-L caveat**: a real client renders `present=0` as its **"NotRegisteredId" message box** (§13.3), so `POST_LOBBY=id73` is a push-path test knob, not a UX-correct profile answer.
 
-Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above). The **profile-answer** knob is separate: `PROFILE_73=none|auto` (round S, §13.3) answers the click-query `C→S 66` with the full body — that is the path that actually opens a dialog.
+Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above). The **profile-answer** knob is separate: `PROFILE_73=none|auto` (round S, §13.3) answers the click-query `C→S 66` with the full body — that is the path that actually opens a dialog. Two further state pushes are mapped: **S→C 78 field map** (round T, §13.14 — knob `LOBBY_STATE=none|id78`, answered by `C→S 9`/`82`/`365`) and S→C 79 channel-table update (open — needs the `C→S 9` opaque echo plus the `sub_65CE39` blob).
 
 ### 13.3 S→C 73 `PUserInfoResult` read layout (`sub_4374A5`, L55956)
 
@@ -619,6 +619,8 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | **21** `[u16, u32, str, (u8)]` | **invite request** (round P): four senders — `CPrepareStage` L227619 / `CChattingStage` L190855 / `CExchangeStage` L403772 write the `mgr1814` selection triple (`sub_62BE5E` u16, `sub_62A5A9` sessionId, selected name) and the chat/exchange ones append a **u8 kind** (1 / 0 — parse by `remaining`); `CNMPopupDlg`'s **InviteToRoom / InviteToChat** menu item (`sub_6747FF` case, L558625) writes the 3-field shape. `CantInviteSelf` guards self-targeting. Server action = relay **S→C 24** — **absorbed as `inviteRequest21`** (gate `[11,12,16,17,18]`), and **round R implements the relay** behind `ROOM_INVITE=relay`: route by the minted `playerName`, inviter's room from `RoomRegistry.findByMember` (§13.13) | L190855, L227619, L403772, L558625 |
 | **24** `[u16 roomNo, u32 roomSessionId, str inviterName, str password]` (flag0 channels) | **invite push** (round P): `sub_4EA384` (L207742) shows the `ReceiveInvite` dialog (roomNo + inviter), validates on accept — `u16 < slotCount`, joinable triple (`sub_4E3AC9`), `slot.sessionId == u32` (else **RoomDestroyed**) — then joins via `sub_4E6C69(slot, password)` (the §13.8 dialog-path **76 with the invite's password str** → our `ROOM_JOIN` parser already matches it). Channel flag128 extras (`sub_621479`): a pre-password **u8 v3** (0 → second str goes to a spare slot) and a post-string **u8 v5** that fires **C→S 71** when the stage code is −1 — not sent to flag0 clients. **Pushed by `ROOM_INVITE=relay`** (round R, §13.13): the C→S 21 request is forwarded to the named target with the inviter's room slot/sessionId/name/password; §11's "invite shape unreachable" row resolves to "mapped + relayed" | L207742, L208003 |
 | 11 | flag5-gated system-info report (§13.1 row 8), also sent outside enter | L206001 |
+| **82** (empty) | **field-map ack** (round T, §13.14): the client's reply to every S→C 78 after `sub_6631B1` parses the map — sole packet builder `sub_4DB48D` L194818; absorbed `lobbyState82`, ungated (general table §12.2) | L194818 |
+| **365** (empty) | config(25) branch of the same handler (`sub_4DB48D` L194823 — sole builder): an extra ack when client config flag25 is on (absent key → 0 → never on the default client); absorbed `lobbyFlag365`, ungated (§13.14) | L194823 |
 
 Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (337 build sites across the binary): [`notes_c2s_census.txt`](notes_c2s_census.txt).
 
@@ -1038,3 +1040,18 @@ does.
     above — including config(30) on = `u32+str` / off = `u32` only and the
     `sub_6214E5()`-gated trailing u16 — independently confirming the
     Round R fill.
+
+### 13.14 S→C 78 lobby-state field map (round T)
+
+**Receive** — handled by the general table `CStage::sub_4E1393` (§12.2; the small-id branch L200329–56 maps 78→`sub_4DB48D`, with siblings 79→`sub_4DB449`, 81, 91, 100→`sub_4DBE0A`, 124, 125) for any stage:
+
+- payload = **`[u32 count, count×(u32 key, str value)]`** — `sub_6631B1` → `sub_649EB8` (L519974) **clears** the map at `dword_8D1790+552` first, then inserts each pair (`sub_722990` = u32 key, `sub_7236A0` = str value). The map is a pure id→string store; each push is a full replace.
+- **Replies (client → server)**, in send order (`sub_4DB48D` L194799):
+  1. `C→S 9 [u32 = sub_65CC09(dword_8D275C)]` — **only on the first push**: the stage+97 latch (`sub_62F001(obj,1)`; resets on disconnect — the China-login paths set it too, TW flow does not). Same shape as the login-flow 9 → absorbed as `loginState9` (§12).
+  2. `C→S 82 [empty]` — **always** (the ack; sole packet builder L194818).
+  3. `C→S 365 [empty]` — only when client config flag25 (`sub_6550AD(25)` — absent key → 0 → not sent on the default client).
+- **Consumers**: keyed lookups `sub_6631BC`/`sub_6631C7` — `sub_5A3745` (L374980, dialog slots with `v5[47]==4`), `sub_5A3ED4` (L375395), `CChatStage` (L187105) — the census's "profile id→name readers": the map is a **server-provided display-string / name carrier** for dialogs that key on opaque ids. TW's real keys and values need a capture.
+
+**Reference-server knob**: `LOBBY_STATE=none|id78` (default `none`) — `id78` pushes the map on **every lobby entry (C→S 297)**, content policy = all connected players as `(playerSessionId → playerName)` (plausible name-provider use; the real server's trigger and content are unmapped). The reply absorbs (`lobbyState82`, `lobbyFlag365`, existing `loginState9`) are registered **regardless of the knob** (no knob for absorb-only ids).
+
+**Still open in this family**: S→C 79 = channel-table update (`sub_4DB449` L194776) — gated on the payload's first u32 echoing `sub_65CC09(dword_8D275C)` (the value the client sends as C→S 9), then `sub_65D2A1` → `sub_65CE39` parses the server-list blob into `dword_8D275C` (4096-byte rows) and rebuilds `dword_8D606C`; and S→C 100 `[u16 stage]` (§13.12) replies `C→S 78`/`C→S 368` — square stage unreachable. S→C 7 (channel directive `[u8≠0, u8, u32, u32≠0, u16≠0]` → `sub_4E75E8`: stores into `dword_8D2760`, then **C→S 6** `[u8 count, count×(str name, u32 id)]` session-list upload — or `PostQuitMessage` when the local gate `sub_631F28(obj,1)` fails) is characterized but unpushed: the stored channel params feed later channel UI (`sub_4741DF` L110790 indexes `dword_8D275C+64528+4×field3` when stage 11), so a push needs capture-verified field values first. The client's independent **C→S 7 `[str]`** crash-info upload (`sub_62D843` L494271, reads `CA_Crash_info.nfo`) stays unabsorbed (never sent without a crash flow).

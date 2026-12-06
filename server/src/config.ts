@@ -103,6 +103,18 @@
  *                        relay  → route by minted playerName → S→C 24 to the target with
  *                                 the inviter's room (slot/sessionId/password); unknown /
  *                                 self / roomless → warn, no push
+ *   LOBBY_STATE         none | id78                       (default none — PROTOCOL.md §13.14)
+ *                        none   → no lobby-state push
+ *                        id78   → on every lobby entry (C→S 297) push S→C 78
+ *                                 [u32 count, count×(u32 key, str value)] with the
+ *                                 connected players as (playerSessionId → playerName)
+ *                                 — the client clears + refills its id→string field
+ *                                 map (name-carrier for profile/dialog lookups).
+ *                                 Client replies: C→S 9 [u32] (first push only —
+ *                                 stage+97 latch), C→S 82 [empty] (always), and
+ *                                 C→S 365 [empty] when its config flag25 is on —
+ *                                 all three absorbed (9 as loginState9).
+ *                                 The real server's trigger/content = capture-needed.
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -157,6 +169,14 @@ export type LobbyRosterMode = "none" | "page" | "push";
  */
 export type Profile73Mode = "none" | "auto";
 /**
+ * Lobby-state field map (round T, PROTOCOL.md §13.14): S→C 78 push on
+ * every lobby entry (C→S 297). `none` (default) = no push; `id78` = push
+ * the connected players as (sessionId → name) pairs. The client answers
+ * C→S 9 [u32] (first push only) + C→S 82 [empty] (+365 when its
+ * config(25) is on) — all absorbed regardless of this knob.
+ */
+export type LobbyStateMode = "none" | "id78";
+/**
  * C→S 21 invite → S→C 24 relay (round R, PROTOCOL.md §13.4/§13.13): `relay`
  * forwards the request to the connection whose server-minted `playerName`
  * matches (requires `LOBBY_ROSTER=page` for the client to know any names),
@@ -185,6 +205,7 @@ export interface ServerConfig {
   roomDetail: RoomDetailMode;
   lobbyRoster: LobbyRosterMode;
   profile73: Profile73Mode;
+  lobbyState: LobbyStateMode;
   roomInvite: RoomInviteMode;
   id0TimeoutMs: number;
   advertisedHost: string;
@@ -257,6 +278,10 @@ export function loadConfig(): ServerConfig {
   if (profile73 !== "none" && profile73 !== "auto") {
     throw new Error("PROFILE_73 must be none|auto");
   }
+  const lobbyState = envStr("LOBBY_STATE", "none");
+  if (lobbyState !== "none" && lobbyState !== "id78") {
+    throw new Error("LOBBY_STATE must be none|id78");
+  }
   const roomInvite = envStr("ROOM_INVITE", "none");
   if (roomInvite !== "none" && roomInvite !== "relay") {
     throw new Error("ROOM_INVITE must be none|relay");
@@ -285,6 +310,7 @@ export function loadConfig(): ServerConfig {
     roomDetail: roomDetail as RoomDetailMode,
     lobbyRoster: lobbyRoster as LobbyRosterMode,
     profile73: profile73 as Profile73Mode,
+    lobbyState: lobbyState as LobbyStateMode,
     roomInvite: roomInvite as RoomInviteMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),

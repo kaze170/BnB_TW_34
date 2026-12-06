@@ -26,6 +26,7 @@
 
 import type {
   LobbyRosterMode,
+  LobbyStateMode,
   PostLobbyPush,
   Profile73Mode,
   RoomCreateMode,
@@ -40,7 +41,7 @@ import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
-import { writeId24, writeId72 } from "./protocol/roster.ts";
+import { writeId24, writeId72, writeId78 } from "./protocol/roster.ts";
 import { writeId73, writeId73Miss } from "./protocol/puserinfo73.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
@@ -287,6 +288,11 @@ export function registerLobbyHandlers(
      * `auto` answers; `none` = absorb only (default).
      */
     profile73: Profile73Mode;
+    /**
+     * Lobby-state field map (round T, §13.14): `id78` pushes S→C 78 on
+     * every lobby entry (C→S 297); `none` = no push (default).
+     */
+    lobbyState: LobbyStateMode;
     /** C→S 21 invite → S→C 24 relay (round R, §13.4) — `none` = absorb only (default). */
     roomInvite: RoomInviteMode;
     /** All accepted connections — roster source (stage-11 peers) + invite targets. */
@@ -312,6 +318,7 @@ export function registerLobbyHandlers(
     roomDetail,
     lobbyRoster,
     profile73,
+    lobbyState,
     roomInvite,
     peers,
     rooms,
@@ -746,6 +753,33 @@ export function registerLobbyHandlers(
       conn.sendPacket(73, (w) => w.u32(0)); // present = 0 → client reads nothing else
       conn.log.info(`${conn.ip} POST_LOBBY=id73 pushed (sendSeed=${conn.sendSeed})`);
     }
+    // Round T (§13.14): lobby-state field map — every connected player as
+    // (playerSessionId → playerName); the client clears + refills its
+    // dword_8D1790 map (sub_649EB8) and acks C→S 82 (first push also C→S 9).
+    if (lobbyState === "id78") {
+      const entries = [...peers].map((p) => ({ key: p.playerSessionId, value: p.playerName }));
+      conn.sendPacket(78, (w) => writeId78(w, entries));
+      conn.log.info(`${conn.ip} LOBBY_STATE=id78 pushed: count=${entries.length}`);
+    }
+  });
+  // C→S 82 = the S→C 78 ack (sub_4DB48D L194818 — always after the field-map
+  // parse; empty). C→S 365 = the same handler's config(25) branch (empty,
+  // default-off client config). C→S 9 [u32] (first-push, stage+97 latch) is
+  // already absorbed as loginState9. All three live in the general receive
+  // table (§12.2) → ungated (round T, §13.14).
+  dispatcher.register(82, "lobbyState82", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 82 lobbyState82: trailing ${reader.remaining} byte(s)`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 82 lobbyState82 (empty)`);
+  });
+  dispatcher.register(365, "lobbyFlag365", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 365 lobbyFlag365: trailing ${reader.remaining} byte(s)`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 365 lobbyFlag365 (empty)`);
   });
   logOnly(264, "lobbyFlag264"); // flag14 ∧ sub_62132B()==79 ∧ session
   logOnly(304, "lobbyFlag304"); // config bit1 ∧ sub_6769F0(i) ∈ 7..10

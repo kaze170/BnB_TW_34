@@ -46,6 +46,7 @@ registerLobbyHandlers(dispatcher, {
   roomDetail: cfg.roomDetail,
   lobbyRoster: cfg.lobbyRoster,
   profile73: cfg.profile73,
+  lobbyState: cfg.lobbyState,
   roomInvite: cfg.roomInvite,
   peers,
   rooms,
@@ -69,7 +70,7 @@ const running = startServer(cfg, store, dispatcher, log, {
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +
-    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, profile73=${cfg.profile73}, roomInvite=${cfg.roomInvite}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
+    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
 );
 if (dispatcher.size > 0) log.info(`registered game handlers: ${dispatcher.describe().join(", ")}`);
 

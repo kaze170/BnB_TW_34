@@ -44,6 +44,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomDetail: "none",
     lobbyRoster: "none",
     profile73: "none",
+    lobbyState: "none",
     roomInvite: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
@@ -83,6 +84,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomDetail: cfg.roomDetail,
     lobbyRoster: cfg.lobbyRoster,
     profile73: cfg.profile73,
+    lobbyState: cfg.lobbyState,
     roomInvite: cfg.roomInvite,
     peers,
     rooms,
@@ -3229,6 +3231,112 @@ describe("round S: profile answer + roster refresh push (§13.3/§13.13)", () =>
     } finally {
       a?.close();
       b?.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round T: lobby-state field map (§13.14)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Client entry sequence (314 → 64 → 297 → 11); LOBBY_STATE=id78 answers 297 with S→C 78. */
+  async function enter(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+    existing?: ReturnType<typeof startHarness>,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log, existing);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    return { harness, client };
+  }
+
+  test("LOBBY_STATE=id78 pushes the field map on entry and absorbs the 9/82/365 replies", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyState: "id78" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      // Entry push: [u32 count, count×(u32 key, str value)] — solo → 1 entry.
+      const r1 = await a.nextPacket();
+      expect(r1.id).toBe(78);
+      expect(r1.reader.u32()).toBe(1);
+      const keyA = r1.reader.u32();
+      expect(keyA).toBeGreaterThan(0);
+      const nameA = r1.reader.str();
+      expect(nameA).toMatch(/^Player\d+$/);
+      expect(r1.reader.remaining).toBe(0);
+
+      // First push also elicits C→S 9 (stage+97 latch) + the always-82 ack;
+      // the config(25) branch (365) is simulated (default-off on a real client).
+      a.sendPacket(9, (w) => w.u32(0x12345678));
+      a.sendPacket(82);
+      a.sendPacket(365);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 9 loginState9: v=305419896"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 82 lobbyState82 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 365 lobbyFlag365 (empty)"))).toBe(true);
+
+      // B's entry pushes B's own map (both players, peers insertion order);
+      // 78 is a per-entry push — A receives nothing.
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const r2 = await b.nextPacket();
+      expect(r2.id).toBe(78);
+      expect(r2.reader.u32()).toBe(2);
+      expect(r2.reader.u32()).toBe(keyA);
+      expect(r2.reader.str()).toBe(nameA);
+      const keyB = r2.reader.u32();
+      expect(keyB).toBeGreaterThan(0);
+      expect(keyB).not.toBe(keyA);
+      const nameB = r2.reader.str();
+      expect(nameB).toMatch(/^Player\d+$/);
+      expect(r2.reader.remaining).toBe(0);
+      await Bun.sleep(100);
+      expect(a.hasQueuedPacket()).toBe(false);
+
+      expect(lines.some((l) => l.includes("LOBBY_STATE=id78 pushed: count=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("LOBBY_STATE=id78 pushed: count=2"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("LOBBY_STATE=none pushes no 78 (the 82/365 absorbs stay registered)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enter({}, log);
+    try {
+      await Bun.sleep(100);
+      expect(client.hasQueuedPacket()).toBe(false); // knob off → entry is silent
+      expect(lines.some((l) => l.includes("LOBBY_STATE"))).toBe(false);
+
+      // Absorbs are registered regardless of the knob (decision: no knob
+      // for absorb-only ids) — a stray ack still parses + logs.
+      client.sendPacket(82);
+      client.sendPacket(365);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 82 lobbyState82 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 365 lobbyFlag365 (empty)"))).toBe(true);
+    } finally {
+      client.close();
       harness.stop();
     }
   });
