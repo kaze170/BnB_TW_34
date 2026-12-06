@@ -141,3 +141,11 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
   the reference server sends. The lobby roster-fill id (connections →
   names/sessionIds) remains unmapped; a real-server capture or a new lead
   (CUserMap insert path) is needed.
+  RESOLVED (round R, PROTOCOL.md §13.13): the CUserMap insert path is the
+  base-dispatcher fill family S→C 72/3/240/256 (UserSimpleInfo, str name
+  first — sub_4C4D20), fetched page-wise by C→S 64 (group1) / C→S 79
+  (group2). The reference server now answers64 with72 behind
+  LOBBY_ROSTER=page (server-minted Player{n} names) and relays C→S 21 →
+  S→C 24 behind ROOM_INVITE=relay — the invite-relay blocker closes. Still
+  open: group2/3/4 contents + fetch triggers, roster refresh-on-presence,
+  config(30) default (capture needed).

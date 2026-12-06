@@ -41,6 +41,8 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomLeave: "none",
     roomQuickJoin: "none",
     roomDetail: "none",
+    lobbyRoster: "none",
+    roomInvite: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -76,6 +78,9 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomLeave: cfg.roomLeave,
     roomQuickJoin: cfg.roomQuickJoin,
     roomDetail: cfg.roomDetail,
+    lobbyRoster: cfg.lobbyRoster,
+    roomInvite: cfg.roomInvite,
+    peers,
     rooms,
     notifier,
   }); // §13 + §13.9/§13.10 + §13.7 slot broadcasts (85/88/89) + §13.11 77/78
@@ -2699,6 +2704,236 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(client.isConnected()).toBe(true);
     } finally {
       client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("lobby roster + invite relay (round R, §13.13)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Client entry sequence (314 → 64 → 297 → 11); with LOBBY_ROSTER=page the
+   *  64 is answered by S→C 72 — callers drain that page explicitly. */
+  async function enter(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+    existing?: ReturnType<typeof startHarness>,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log, existing);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    return { harness, client };
+  }
+
+  /** One UserSimpleInfo body (sub_4C4D20 order, lobby context — §13.13). */
+  function readEntry(r: PayloadReader): { name: string; sid: number } {
+    const name = r.str();
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    const sid = r.u32(); // +80
+    r.u32(); // +188
+    r.u32(); // +232
+    r.u32(); // +236
+    r.u8();
+    r.u32(); // +260 — config(30) str absent
+    r.u16();
+    r.u16();
+    r.u16();
+    return { name, sid };
+  }
+
+  test("LOBBY_ROSTER=page answers C→S 64 with S→C 72 UserSimpleInfo pages", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      // A's entry-sequence64 [u16 0] → page fill with A alone (stage 11 filter).
+      const r1 = await a.nextPacket();
+      expect(r1.id).toBe(72);
+      expect(r1.reader.u16()).toBe(0); // header echoes the fetch index
+      expect(r1.reader.u8()).toBe(1);
+      const nameA = r1.reader.str();
+      expect(nameA).toMatch(/^Player\d+$/);
+      // Strict walk — every unnamed field0, id-bearing u32s uniform (§13.13).
+      expect(r1.reader.u8()).toBe(0);
+      expect(r1.reader.u8()).toBe(0);
+      expect(r1.reader.u32()).toBe(0); // +56
+      expect(r1.reader.u16()).toBe(0); // +68
+      const sidA = r1.reader.u32(); // +80
+      expect(sidA).toBeGreaterThan(0);
+      expect(r1.reader.u32()).toBe(sidA); // +188
+      expect(r1.reader.u32()).toBe(sidA); // +232
+      expect(r1.reader.u32()).toBe(sidA); // +236
+      expect(r1.reader.u8()).toBe(0); // +248
+      expect(r1.reader.u32()).toBe(sidA); // +260
+      expect(r1.reader.u16()).toBe(0);
+      expect(r1.reader.u16()).toBe(0);
+      expect(r1.reader.u16()).toBe(0); // +296 — stage-code 120/121 u16 absent
+      expect(r1.reader.remaining).toBe(0);
+
+      const second = await enter({}, log, harness);
+      b = second.client;
+      // B's64 → both lobby connections, insertion order A then B.
+      const r2 = await b.nextPacket();
+      expect(r2.id).toBe(72);
+      expect(r2.reader.u16()).toBe(0);
+      expect(r2.reader.u8()).toBe(2);
+      const e1 = readEntry(r2.reader);
+      const e2 = readEntry(r2.reader);
+      expect(r2.reader.remaining).toBe(0);
+      expect(e1.name).toBe(nameA);
+      expect(e2.name).toMatch(/^Player\d+$/);
+      expect(e2.name).not.toBe(nameA);
+      expect(e2.sid).toBeGreaterThan(0);
+      expect(lines.some((l) => l.includes("S→C 72 rosterPage: header=0 count=2"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_INVITE=relay forwards C→S 21 → S→C 24 to the named target", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page", roomInvite: "relay", roomCreate: "success" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72);
+      ra.reader.u16();
+      expect(ra.reader.u8()).toBe(1);
+      const nameA = ra.reader.str();
+      expect(nameA).toMatch(/^Player\d+$/);
+
+      // A creates a room (Normal layout §13.10, password "pw") → stage 12.
+      a.sendPacket(75, (w) => {
+        w.str("Room1");
+        w.str("pw");
+        w.u8(1);
+        w.u8(0);
+        w.u8(5);
+        w.u32(1);
+      });
+      const created = await a.nextPacket();
+      expect(created.id).toBe(82);
+      expect(created.reader.u8()).toBe(0);
+      expect(created.reader.u16()).toBe(0); // slot
+      expect(created.reader.u32()).toBe(1); // room sessionId
+
+      // B enters the lobby — A is stage 12 now → B's page lists B alone.
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(72);
+      rb.reader.u16();
+      expect(rb.reader.u8()).toBe(1);
+      const target = readEntry(rb.reader);
+      expect(rb.reader.remaining).toBe(0);
+
+      // A (stage 12) invites B by the roster name →24 lands on B.
+      a.sendPacket(21, (w) => {
+        w.u16(0);
+        w.u32(target.sid);
+        w.str(target.name);
+      });
+      const invite = await b.nextPacket();
+      expect(invite.id).toBe(24);
+      expect(invite.reader.u16()).toBe(0); // inviter's room slot
+      expect(invite.reader.u32()).toBe(1); // room sessionId (registry)
+      expect(invite.reader.str()).toBe(nameA); // inviter name (minted)
+      expect(invite.reader.str()).toBe("pw"); // room password → dialog-path76
+      expect(invite.reader.remaining).toBe(0);
+      const back = await Promise.race([
+        a.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // relay is one-way (no evidenced ack)
+      expect(lines.some((l) => l.includes("S→C 24 invitePush"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("invite relay failure paths warn without a push (unknown / self / roomless)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page", roomInvite: "relay" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72);
+      ra.reader.u16();
+      expect(ra.reader.u8()).toBe(1);
+      const nameA = ra.reader.str();
+
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(72);
+      rb.reader.u16();
+      expect(rb.reader.u8()).toBe(2);
+      readEntry(rb.reader);
+      readEntry(rb.reader);
+
+      // A invites a ghost name → target lookup fails.
+      a.sendPacket(21, (w) => {
+        w.u16(0);
+        w.u32(0xdead);
+        w.str("Ghost");
+      });
+      // A invites itself → self-target guard (CantInviteSelf mirror).
+      a.sendPacket(21, (w) => {
+        w.u16(0);
+        w.u32(0);
+        w.str(nameA);
+      });
+      // B (lobby, no room) invites A → inviter has no room to offer.
+      b.sendPacket(21, (w) => {
+        w.u16(0);
+        w.u32(0);
+        w.str(nameA);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes('target "Ghost" not connected'))).toBe(true);
+      expect(lines.some((l) => l.includes('self-target'))).toBe(true);
+      expect(lines.some((l) => l.includes("inviter not in a room"))).toBe(true);
+      expect(lines.some((l) => l.includes("S→C 24 invitePush"))).toBe(false);
+      for (const c of [a, b]) {
+        const back = await Promise.race([
+          c.nextPacket().then((p) => p.id),
+          Bun.sleep(120).then(() => "silent"),
+        ]);
+        expect(back).toBe("silent");
+      }
+    } finally {
+      a?.close();
+      b?.close();
       harness.stop();
     }
   });

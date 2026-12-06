@@ -409,7 +409,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 141 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 144 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -426,7 +426,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 | Post-login game flow | **resolved → §12** | startup order, dispatch chain, stage machine, and the first S→C pushes after id51 (`13` / `381`) are documented in §12; game logic (rooms/combat) still out of scope |
 | Lobby entry (stage 11) | **resolved → §13** | enter sequence `314 → 64 → [79] → [299] → 297` (+gated `264/304/11`) traced in `sub_4EF2D0`; `POST_LOBBY=id73` answers 297 with typed `PUserInfoResult [u32 0]` (73↔297 pairing inferred) |
 | Room success layouts (82/83/84/90) | **resolved → §13.10** | all five strategies' vt+16/20/24/52 dumped; Normal = 5-field 82 body, Ladder/Mission/Tournament = 3-field, Exchange = leading-u8 + stage 16/17; vt+52 is a no-op outside Normal |
-| C→S 76 invite variant | **parsed (§13.8/§13.9)** | invite-accept path writes `u16,u32,u8 0,u8 count,loop` (no str) — the reference parser (`server/src/protocol/join76.ts`) matches all three 76 shapes adaptively (dialog / exchange-dialog `u8 1` / exchange-invite `u8 0`) by exact consumption; **S→C 24 is mapped (round P, §13.4)** — its accept path builds the dialog-path 76 *with* the invite password, so the shape is reachable the moment a relay exists (open: needs lobby roster names/sessionIds) |
+| C→S 76 invite variant | **parsed (§13.8/§13.9)** | invite-accept path writes `u16,u32,u8 0,u8 count,loop` (no str) — the reference parser (`server/src/protocol/join76.ts`) matches all three 76 shapes adaptively (dialog / exchange-dialog `u8 1` / exchange-invite `u8 0`) by exact consumption; **S→C 24 is mapped (round P, §13.4)** — its accept path builds the dialog-path 76 *with* the invite password; **round R closes the loop**: `LOBBY_ROSTER=page` feeds minted names to the client and `ROOM_INVITE=relay` forwards 21 → 24 (§13.13) |
 | C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
 | Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
 | d1 (CRC32) frames | unused on TCP | documented for completeness only |
@@ -532,7 +532,7 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
 
 - `dword_8D61AC` = the **`CUserMap` singleton** (`TSingleton`, ctor L175424); its once-flags are zeroed with it (`sub_4C496C`, L175179 — reset path), so **314/64 fire on the first lobby entry of each CUserMap lifetime** (every fresh session).
 - Fresh login → lobby with default config: the client sends **314, 64, 297** (79 skipped as above; 299/264/304/11 are mode/config dependent).
-- All entry sends are fire-and-forget — the client never waits for a reply to any of them.
+- All entry sends are fire-and-forget — the client never waits for a reply to any of them. The one send that *is* answered in the real flow is the **64 page fetch**: its pending flag (obj+1049) clears only when **S→C 72** lands (round R — `LOBBY_ROSTER=page`, §13.13).
 - **Second 314 trigger (round I)**: the guild-mark push **S→C 353** (broadcast
   listener `sub_59A573` → `sub_596A60`, L365209: `u8 code`; code 0 → `u32 mark,
   u8 idx` → `sub_606E15` mark-store update → the client **re-sends 314**,
@@ -603,8 +603,8 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). Profile answer **semantically evidenced** (round L, §13.3): S→C 73 drives `CUserPageDialog`/`CMyPageDialog`/NotRegisteredId, and the UserPage auto-sends C→S 292; the 66 sender sets no wait state → stays absorb-only (parse + log, no push). Its sibling **C→S 305 `[empty]`** (`sub_4DE3F0` L197557 — sent right before the type-1 66 when stage ≠ 14; config `dword_8D1AD0+428` gates both) is absorbed as `sessionClick305` (round N) | L136098, L197512, L197557 |
 | **80** `[u8 count, count×u8]` | `CNormalLobbyStrategy::sub_4F2D3A` (L214396) — same array as 73 but with `sub_4E865F`'s 12-substitution (record non-empty ∧ `sub_62132B()==128`); strategy vtable → lobby only → gate `[11]` | L214411 |
 | **292** `[str]` | **profile-visit auto-send** (round L): `CUserPageDialog` fill `sub_598DF5` (L366991) sends the viewed user's `a11` string unconditionally right after opening — no click, no wait. Absorb-only, ungated (the page can open wherever id73 arrives). Related **non-absorbed** profile/shop sends: `293/68/296 [str]` (`sub_58D1EB` L357905, MyPage buttons) and `291 [u32, u32 count, count×3×u32]` (`sub_585EFA` L352422, `CShopStageNew`) | L366991, L357905, L352422 |
-| **21** `[u16, u32, str, (u8)]` | **invite request** (round P): four senders — `CPrepareStage` L227619 / `CChattingStage` L190855 / `CExchangeStage` L403772 write the `mgr1814` selection triple (`sub_62BE5E` u16, `sub_62A5A9` sessionId, selected name) and the chat/exchange ones append a **u8 kind** (1 / 0 — parse by `remaining`); `CNMPopupDlg`'s **InviteToRoom / InviteToChat** menu item (`sub_6747FF` case, L558625) writes the 3-field shape. `CantInviteSelf` guards self-targeting. Server action = relay **S→C 24** — **absorbed as `inviteRequest21`** (gate `[11,12,16,17,18]`); the relay itself is open until the lobby roster gives connections names/sessionIds to target by | L190855, L227619, L403772, L558625 |
-| **24** `[u16 roomNo, u32 roomSessionId, str inviterName, str password]` (flag0 channels) | **invite push** (round P): `sub_4EA384` (L207742) shows the `ReceiveInvite` dialog (roomNo + inviter), validates on accept — `u16 < slotCount`, joinable triple (`sub_4E3AC9`), `slot.sessionId == u32` (else **RoomDestroyed**) — then joins via `sub_4E6C69(slot, password)` (the §13.8 dialog-path **76 with the invite's password str** → our `ROOM_JOIN` parser already matches it). Channel flag128 extras (`sub_621479`): a pre-password **u8 v3** (0 → second str goes to a spare slot) and a post-string **u8 v5** that fires **C→S 71** when the stage code is −1 — not sent to flag0 clients. **Not pushed by the reference server** (no C→S 21 relay yet); §11's "invite shape unreachable" row now resolves to "mapped, relay open" | L207742, L208003 |
+| **21** `[u16, u32, str, (u8)]` | **invite request** (round P): four senders — `CPrepareStage` L227619 / `CChattingStage` L190855 / `CExchangeStage` L403772 write the `mgr1814` selection triple (`sub_62BE5E` u16, `sub_62A5A9` sessionId, selected name) and the chat/exchange ones append a **u8 kind** (1 / 0 — parse by `remaining`); `CNMPopupDlg`'s **InviteToRoom / InviteToChat** menu item (`sub_6747FF` case, L558625) writes the 3-field shape. `CantInviteSelf` guards self-targeting. Server action = relay **S→C 24** — **absorbed as `inviteRequest21`** (gate `[11,12,16,17,18]`), and **round R implements the relay** behind `ROOM_INVITE=relay`: route by the minted `playerName`, inviter's room from `RoomRegistry.findByMember` (§13.13) | L190855, L227619, L403772, L558625 |
+| **24** `[u16 roomNo, u32 roomSessionId, str inviterName, str password]` (flag0 channels) | **invite push** (round P): `sub_4EA384` (L207742) shows the `ReceiveInvite` dialog (roomNo + inviter), validates on accept — `u16 < slotCount`, joinable triple (`sub_4E3AC9`), `slot.sessionId == u32` (else **RoomDestroyed**) — then joins via `sub_4E6C69(slot, password)` (the §13.8 dialog-path **76 with the invite's password str** → our `ROOM_JOIN` parser already matches it). Channel flag128 extras (`sub_621479`): a pre-password **u8 v3** (0 → second str goes to a spare slot) and a post-string **u8 v5** that fires **C→S 71** when the stage code is −1 — not sent to flag0 clients. **Pushed by `ROOM_INVITE=relay`** (round R, §13.13): the C→S 21 request is forwarded to the named target with the inviter's room slot/sessionId/name/password; §11's "invite shape unreachable" row resolves to "mapped + relayed" | L207742, L208003 |
 | 11 | flag5-gated system-info report (§13.1 row 8), also sent outside enter | L206001 |
 
 Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (337 build sites across the binary): [`notes_c2s_census.txt`](notes_c2s_census.txt).
@@ -615,7 +615,7 @@ Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender cen
 
 ### 13.6 Server wiring
 
-`server/` registers the entry sequence as logged handlers — **314** `lobbyInit`, **64**/**79** `lobbyPage*` (log the `u16`), **299** `lobbyFlag299`, **297** `lobbyHello297` (triggers `POST_LOBBY=id73` → push `id73 [u32 0]`), plus log-only **264**/**304**/**11**/**388**/**12** — behind `POST_LOBBY=none|id73` (default `none`). See [`server/README.md`](server/README.md).
+`server/` registers the entry sequence as logged handlers — **314** `lobbyInit`, **64**/**79** `lobbyPage*` (log the `u16`; round R:64 also answers **S→C 72** when `LOBBY_ROSTER=page`, §13.13), **299** `lobbyFlag299`, **297** `lobbyHello297` (triggers `POST_LOBBY=id73` → push `id73 [u32 0]`), plus log-only **264**/**304**/**11**/**388**/**12** — behind `POST_LOBBY=none|id73` (default `none`). The invite pair **21**/**24** is wired behind `ROOM_INVITE=none|relay` (round R, §13.13). See [`server/README.md`](server/README.md).
 
 ### 13.7 Lobby-stage S→C catalog (`sub_4EC5C2`, L209304)
 
@@ -885,3 +885,57 @@ Malformed shapes (overrun / trailing bytes) warn and keep the connection alive
 (same policy as the 76 parser — an uncaught `PayloadError` would hit
 `Connection.feed`'s catch and drop the socket). 100's mode-3 tail is the one
 deliberate non-strict parse. Server knobs: **none** (absorb-only, no response).
+
+### 13.13 CUserMap roster family + invite relay (round R)
+
+`CUserMap` (`dword_8D61AC`, ctor L175424) owns four `UserSimpleInfo` vectors
+(0x17C = 380 B per entry; capacities **11 / 11 / 3 / 2**) and drives the page
+fetches; every fill is a `CStage` base-dispatcher id (chain §13.7):
+
+| fetch (C→S) | fill (S→C) | vector | cap | evidence |
+|---|---|---|---|---|
+| **64** `[u16 absIndex]` — `sub_4C4798` (L175081): absIndex = obj+1047 + rel, pending obj+1049 blocks re-fetch | **72** `[u16 header, u8 count, count×UserSimpleInfo]` — `sub_4C5051` (L175495): stores header obj+1047, clears pending, stamp obj+1048 = `timeGetTime()` | +8 | 11 | entry-sequence step 2 (§13.1); the only fetch that fires on TW (session-list = 0 skips 79) |
+| **79** `[u16 absIndex]` — `sub_4C4815` (L175107), pending obj+2096 | **3** `[u16, u8 count, count×UserSimpleInfo]` — `sub_4C50F2` (L175538), header obj+2095 | +4200 | 11 | same shape; fires only when the session list > 0 (never on TW) |
+| — (fetch trigger unmapped) | **240** `[u8 count, count×UserSimpleInfo]` — `sub_4C5168` (L175571) | +8388 | 3 | no header/pending |
+| — | **256** — `sub_4DB778` (L194978) → `sub_4C51BC` (L175599): `sessionListSize×[u8 present, (present → UserSimpleInfo, u32)]` + session-byte sync into `dword_8D1AD0+560` — **no-op while the TW session list is 0** | +9528 | 2 | loop bound = `sub_66249E(dword_8D1810)` |
+
+**UserSimpleInfo wire layout** — `sub_4C4D20` (L175353) read order (reader
+helpers per §13.7: `sub_723680/7236A0` = str = masked u16 len + bytes):
+
+```
+str name(+8) · u8(+32) · u8(+44) · u32(+56) · u16(+68) · u32(+80) ·
+u32(+188) · u32(+232) · u32(+236) · u8(+248) · u32(+260) ·
+[config(30): str(+264)] · u16(+288) · u16(+292) · u16(+296) ·
+[sub_6214E5(): u16(+340)]
+```
+
+- **config(30)** = `sub_6550AD(30)` → `CNewConfig` map lookup — **absent key
+  returns 0** (`sub_654FE8`, L530839), so default clients omit the str; no
+  capture settles the TW default → the reference server sends the off-form (a
+  config(30)-on client desyncs the tail — `LOBBY_ROSTER` knob, default off).
+- **`sub_6214E5()`** = `sub_62132B() ∈ {120, 121}` (L483147) — false in the
+  lobby, so the trailing u16 is absent.
+- Derived client-side only: +92 = table lookup keyed by +80 (`sub_63812B` →
+  `sub_61C8CF`; a miss clears the string, so any u32 fill is safe), +192 from
+  +188 (`sub_6379DB`), +236 consumed by `sub_4495CE` — none are on the wire.
+
+**Server wiring (round R)**: `LOBBY_ROSTER=none|page` (default `none`) —
+`page` answers C→S 64 with S→C 72: entries = connections in stage 11 (peers
+insertion order, requester included), page = `index..index+10`, header echoes
+the requested index. Names are **server-minted `Player{n}`**
+(`Connection.playerName` — no credential packet exists, §7) and every
+id-bearing u32 carries the connection's `playerSessionId`: the binary never
+names those fields, and the row-click triple (`sub_62BE5E` row /
+`sub_62A5A9` sessionId / name, §13.4) reads one of them — a uniform fill
+makes any read correct. 79 → 3 stays log-only (group-2 content unmapped);
+240/256 are not pushed (fetch trigger unmapped / TW no-op).
+
+**Invite relay**: `ROOM_INVITE=none|relay` (default `none`) — `relay`
+forwards C→S 21 to the connection whose `playerName` matches the request's
+str (unique minted names; the u32 echoes whatever entry field the client
+read) and delivers **S→C 24** `[u16 room.slot, u32 room.sessionId, str
+inviterName, str room.password]` (flag0 shape) to the target. Failure paths
+(unknown name / self-target / inviter roomless) warn without a push — no
+evidenced ack to the inviter either. Round P's "relay open until roster"
+item closes here; the 24 accept path (dialog76 with the invite password)
+already parses via `join76.ts` (§13.8).

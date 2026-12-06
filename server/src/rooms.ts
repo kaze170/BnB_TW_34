@@ -97,6 +97,15 @@ export class RoomRegistry {
     return this.list().find((r) => r.members.size === 0 && r.password === "") ?? null;
   }
 
+  /**
+   * The room this connection is a member of (round R): source of the
+   * inviter's `roomNo`/`sessionId`/`password` for the C→S 21 → S→C 24
+   * invite relay (PROTOCOL.md §13.4/§13.13). null → no relay.
+   */
+  findByMember(conn: Connection): Room | null {
+    return this.list().find((r) => r.members.has(conn)) ?? null;
+  }
+
   /** Allocate the lowest free slot; null when the vector is full (→ 82/83 [u8 2]). */
   create(name: string, password: string, strategy: RoomStrategy = "normal", exchangeFlag = 0): Room | null {
     let slot = -1;

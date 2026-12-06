@@ -48,6 +48,15 @@ export interface Id0Info {
   payloadHex: string;
 }
 
+/**
+ * Server-minted player identity (round R): no credential packet exists on
+ * the wire (PROTOCOL.md §7/§7.4), so the roster/invite path assigns each
+ * connection a unique `Player{n}` name (≤12 chars — the §13.3 a17 nickname
+ * rule) and a monotonic player sessionId. Player ids are a namespace of
+ * their own — room `sessionId`s live in `RoomRegistry`.
+ */
+let nextPlayerId = 1;
+
 export class Connection {
   readonly ip: string;
   stage: Stage = "login";
@@ -70,6 +79,9 @@ export class Connection {
    * the server's disconnect hook (registry.vacate).
    */
   inRoomSlot: number | null = null;
+  /** Minted at accept — roster entry name + invite target id (round R). */
+  readonly playerName: string;
+  readonly playerSessionId: number;
 
   private recvBuf = new Uint8Array(0);
   private closed = false;
@@ -94,6 +106,9 @@ export class Connection {
     this.onGamePacket = onGamePacket;
     this.ip = sock.remoteAddress ?? "unknown";
     this.key8 = cfg.key & 0xff;
+    const player = nextPlayerId++;
+    this.playerName = `Player${player}`;
+    this.playerSessionId = player;
   }
 
   /** Send the greeting immediately on accept (client allows 10 s). */

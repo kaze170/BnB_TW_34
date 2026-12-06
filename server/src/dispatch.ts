@@ -25,8 +25,10 @@
  */
 
 import type {
+  LobbyRosterMode,
   PostLobbyPush,
   RoomCreateMode,
+  RoomInviteMode,
   RoomJoinMode,
   RoomDetailMode,
   RoomLeaveMode,
@@ -37,6 +39,7 @@ import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
+import { writeId24, writeId72 } from "./protocol/roster.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
 
@@ -222,6 +225,15 @@ export function registerLobbyHandlers(
     roomQuickJoin: RoomQuickJoinMode;
     /** C→S 67 room-detail request → S→C 86 seat body (§13.7/§13.8). */
     roomDetail: RoomDetailMode;
+    /**
+     * C→S 64 page fetch → S→C 72 roster fill (round R, §13.13) — `page`
+     * answers with the stage-11 peers; `none` = log only (default).
+     */
+    lobbyRoster: LobbyRosterMode;
+    /** C→S 21 invite → S→C 24 relay (round R, §13.4) — `none` = absorb only (default). */
+    roomInvite: RoomInviteMode;
+    /** All accepted connections — roster source (stage-11 peers) + invite targets. */
+    peers: Set<Connection>;
     /** Server-side room state (§13.7) — one registry per harness/server. */
     rooms: RoomRegistry;
     /**
@@ -232,8 +244,21 @@ export function registerLobbyHandlers(
     notifier: RoomNotifier;
   },
 ): void {
-  const { postLobby, roomJoin, roomCreate, roomList, roomName, roomLeave, roomQuickJoin, roomDetail, rooms, notifier } =
-    opts;
+  const {
+    postLobby,
+    roomJoin,
+    roomCreate,
+    roomList,
+    roomName,
+    roomLeave,
+    roomQuickJoin,
+    roomDetail,
+    lobbyRoster,
+    roomInvite,
+    peers,
+    rooms,
+    notifier,
+  } = opts;
   const logOnly = (id: number, name: string): void => {
     dispatcher.register(id, name, (conn) => {
       conn.log.info(`${conn.ip} C→S ${id} ${name} (empty)`);
@@ -249,7 +274,22 @@ export function registerLobbyHandlers(
     // u16 page index — written with sub_720A60 (2-byte writer, sub_721480);
     // sub_4C4798 aborts when the int value is negative, so the wire value is
     // always a plain u16 (obj+1047, PROTOCOL.md §13.1).
-    conn.log.info(`${conn.ip} C→S 64 lobbyPage64: index=${reader.u16()}`);
+    const index = reader.u16();
+    conn.log.info(`${conn.ip} C→S 64 lobbyPage64: index=${index}`);
+    // Round R (§13.13): the fetch is CUserMap's page request (sub_4C4798 —
+    // pending flag +1049 set until the fill lands) and S→C 72 is its answer.
+    // Entries = connections currently in the lobby (stage 11), peers
+    // insertion order, page = index..index+10 (group capacity 11); the
+    // header echoes the requested absolute index (client stores it as
+    // obj+1047 and derives the next fetch as header+rel).
+    if (lobbyRoster === "page" && conn.clientStage === 11) {
+      const entries = [...peers]
+        .filter((p) => p.clientStage === 11)
+        .slice(index, index + 11)
+        .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
+      conn.sendPacket(72, (w) => writeId72(w, index, entries));
+      conn.log.info(`${conn.ip} → S→C 72 rosterPage: header=${index} count=${entries.length}`);
+    }
   });
   dispatcher.register(79, "lobbyPage79", (conn, reader) => {
     conn.log.info(`${conn.ip} C→S 79 lobbyPage79: index=${reader.u16()}`);
@@ -773,9 +813,11 @@ export function registerLobbyHandlers(
   // sub_62A5A9 sessionId, selected name) and CNMPopupDlg's InviteToRoom /
   // InviteToChat menu item (sub_6747FF case, L558625) — chat/prepare/exchange
   // also append a u8 kind (1=chat-stage, 0=exchange; parse by remaining).
-  // CantInviteSelf guards self-targeting. Intended server action = relay
-  // S→C 24 (mapped §13.4) — open until the lobby roster gives connections
-  // names/sessionIds to target by; for now absorb + log.
+  // CantInviteSelf guards self-targeting. Server action = relay S→C 24
+  // (mapped §13.4) — round R closes the roster blocker: connections carry
+  // minted `playerName`s (LOBBY_ROSTER=page feeds them to clients) and the
+  // inviter's room comes from `rooms.findByMember`. ROOM_INVITE=relay does
+  // the forward; `none` (default) stays absorb + log.
   // Gate [11,12,16,17,18]: the popup opens over chat-capable stages (the
   // lobby dispatch runs through CChatStage, §13.4) and the direct senders are
   // prepare/chat/exchange (18 inherits prepare's method).
@@ -791,6 +833,27 @@ export function registerLobbyHandlers(
         if (reader.remaining === 1) kind = ` kind=${reader.u8()}`;
         else if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
         conn.log.info(`${conn.ip} C→S 21 inviteRequest21: row=${row} sessionId=${sessionId} name="${name}"${kind}`);
+        if (roomInvite === "relay") {
+          // Route by name (unique per connection — minted, §7 has no credential
+          // packet); the request's u32 echoes whatever u32 the roster entry
+          // carried, kept for the log only.
+          const target = [...peers].find((p) => p.playerName === name);
+          if (!target) {
+            conn.log.warn(`${conn.ip} C→S 21 inviteRequest21: target "${name}" not connected — no S→C 24 relayed`);
+          } else if (target === conn) {
+            conn.log.warn(`${conn.ip} C→S 21 inviteRequest21: self-target "${name}" — no S→C 24 relayed`);
+          } else {
+            const room = rooms.findByMember(conn);
+            if (!room) {
+              conn.log.warn(`${conn.ip} C→S 21 inviteRequest21: inviter not in a room — no S→C 24 relayed`);
+            } else {
+              target.sendPacket(24, (w) => writeId24(w, room.slot, room.sessionId, conn.playerName, room.password));
+              conn.log.info(
+                `${conn.ip} → S→C 24 invitePush to ${target.playerName}: roomNo=${room.slot} sid=${room.sessionId} inviter="${conn.playerName}"`,
+              );
+            }
+          }
+        }
       } catch (e) {
         if (e instanceof PayloadError) {
           conn.log.warn(`${conn.ip} C→S 21 inviteRequest21: malformed (${e.message})`);

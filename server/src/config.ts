@@ -75,6 +75,16 @@
  *                                  names are game-logic layer, unmapped); invalid →
  *                                 86 [u8 0] NotValidRoomInfo
  *                        fail   → always 86 [u8 0]
+ *   LOBBY_ROSTER        none | page                       (default none — PROTOCOL.md §13.13)
+ *                        none   → C→S 64 (page fetch) is only logged
+ *                        page   → answer S→C 72 [u16 header, u8 count, count×UserSimpleInfo]
+ *                                 (stage-11 peers, capacity 11, minted Player{n} names;
+ *                                  byte-exact under client config(30)=off)
+ *   ROOM_INVITE         none | relay                      (default none — PROTOCOL.md §13.4/§13.13)
+ *                        none   → C→S 21 (invite request) is only absorbed + logged
+ *                        relay  → route by minted playerName → S→C 24 to the target with
+ *                                 the inviter's room (slot/sessionId/password); unknown /
+ *                                 self / roomless → warn, no push
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -106,6 +116,25 @@ export type RoomQuickJoinMode = "none" | "success" | "fail";
  * `sub_4F319F`); invalid slot/sid or `fail` → `86 [u8 0]` NotValidRoomInfo.
  */
 export type RoomDetailMode = "none" | "success" | "fail";
+/**
+ * Lobby roster page fill (round R, PROTOCOL.md §13.13): the client's C→S 64
+ * page fetch (`sub_4C4798` — fired by the lobby entry sequence) is answered
+ * with S→C 72 `[u16 header, u8 count, count×UserSimpleInfo]` (name-bearing
+ * entries for the connections currently in stage 11). `none` (default) keeps
+ * today's log-only behavior; `page` enables the push. Entry layout is
+ * byte-exact under the client's default config(30)=off (absent config key);
+ * a config(30)-on client parses the extra str and shows garbage — no capture
+ * settles the TW default.
+ */
+export type LobbyRosterMode = "none" | "page";
+/**
+ * C→S 21 invite → S→C 24 relay (round R, PROTOCOL.md §13.4/§13.13): `relay`
+ * forwards the request to the connection whose server-minted `playerName`
+ * matches (requires `LOBBY_ROSTER=page` for the client to know any names),
+ * carrying the inviter's current room (slot/sessionId/password via
+ * `RoomRegistry.findByMember`). `none` (default) = absorb + log only.
+ */
+export type RoomInviteMode = "none" | "relay";
 
 export interface ServerConfig {
   host: string;
@@ -125,6 +154,8 @@ export interface ServerConfig {
   roomLeave: RoomLeaveMode;
   roomQuickJoin: RoomQuickJoinMode;
   roomDetail: RoomDetailMode;
+  lobbyRoster: LobbyRosterMode;
+  roomInvite: RoomInviteMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -188,6 +219,14 @@ export function loadConfig(): ServerConfig {
   if (roomDetail !== "none" && roomDetail !== "success" && roomDetail !== "fail") {
     throw new Error("ROOM_DETAIL must be none|success|fail");
   }
+  const lobbyRoster = envStr("LOBBY_ROSTER", "none");
+  if (lobbyRoster !== "none" && lobbyRoster !== "page") {
+    throw new Error("LOBBY_ROSTER must be none|page");
+  }
+  const roomInvite = envStr("ROOM_INVITE", "none");
+  if (roomInvite !== "none" && roomInvite !== "relay") {
+    throw new Error("ROOM_INVITE must be none|relay");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -210,6 +249,8 @@ export function loadConfig(): ServerConfig {
     roomLeave: roomLeave as RoomLeaveMode,
     roomQuickJoin: roomQuickJoin as RoomQuickJoinMode,
     roomDetail: roomDetail as RoomDetailMode,
+    lobbyRoster: lobbyRoster as LobbyRosterMode,
+    roomInvite: roomInvite as RoomInviteMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),
