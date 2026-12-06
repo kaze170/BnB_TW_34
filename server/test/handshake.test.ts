@@ -3847,6 +3847,135 @@ describe("round Z: square player list (§13.17)", () => {
   });
 });
 
+describe("round AA: group-2 page (S→C 69, §13.13)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Login + POST_LOGIN=id13 + the enter sequence (314/64/297/11). */
+  async function enterAA(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+    existing?: ReturnType<typeof startHarness>,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log, existing);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    return { harness, client };
+  }
+
+  /** Walk one UserSimpleInfo row (sub_4C4D20 order, config(30) off). */
+  function readRow(r: PayloadReader): { name: string; sid: number } {
+    const name = r.str();
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    const sid = r.u32(); // +80
+    r.u32();
+    r.u32();
+    r.u32();
+    r.u8();
+    r.u32(); // +260 — config(30) str absent
+    r.u16();
+    r.u16();
+    r.u16();
+    return { name, sid };
+  }
+
+  test("LOBBY_ROSTER=page answers C→S 79 with byte-exact S→C 69 group-2 fill", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page" }, log);
+    let aClient: ClientSim | null = null;
+    let bClient: ClientSim | null = null;
+    try {
+      const first = await enterAA({}, log, harness);
+      aClient = first.client;
+      // the entry's own C→S 64 already pulled a S→C 72 page — drain it.
+      expect((await aClient.nextPacket()).id).toBe(72);
+
+      aClient.sendPacket(79, (w) => w.u16(0)); // absIndex the client would send
+      await Bun.sleep(100);
+      const fill = await aClient.nextPacket();
+      expect(fill.id).toBe(69);
+      expect(fill.reader.u16()).toBe(0); // header echo (obj+2095)
+      expect(fill.reader.u8()).toBe(1); // stage-11 occupants (self only)
+      const row = readRow(fill.reader);
+      expect(row.name).toMatch(/^Player\d+$/);
+      expect(row.sid).toBeGreaterThan(0);
+      expect(fill.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("C→S 79 lobbyPage79: index=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("→ S→C 69 group2Page: header=0 count=1"))).toBe(true);
+
+      // Second lobby peer joins — the group-2 page lists both (cap 11).
+      const second = await enterAA({}, log, harness);
+      bClient = second.client;
+      expect((await bClient.nextPacket()).id).toBe(72); // B's own entry page
+      bClient.sendPacket(79, (w) => w.u16(0));
+      await Bun.sleep(100);
+      const fillB = await bClient.nextPacket();
+      expect(fillB.id).toBe(69);
+      expect(fillB.reader.u16()).toBe(0);
+      expect(fillB.reader.u8()).toBe(2);
+      readRow(fillB.reader);
+      readRow(fillB.reader);
+      expect(fillB.reader.remaining).toBe(0);
+    } finally {
+      aClient?.close();
+      bClient?.close();
+      harness.stop();
+    }
+  });
+
+  test("LOBBY_ROSTER=none: 79 logs only (no 69)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterAA({}, log);
+    try {
+      client.sendPacket(79, (w) => w.u16(0));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 79 lobbyPage79: index=0"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("group-2 answer requires stage 11 (pre-lobby 79 logs without a fill)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { lobbyRoster: "page" }, log);
+    try {
+      client.sendPacket(79, (w) => w.u16(0));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 79 lobbyPage79: index=0"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
 describe("stage-aware dispatch (PROTOCOL.md §10 item 5)", () => {
   function captureLog(): { lines: string[]; log: Logger } {
     const lines: string[] = [];

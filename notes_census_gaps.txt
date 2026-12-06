@@ -154,15 +154,20 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
   names/sessionIds) remains unmapped; a real-server capture or a new lead
   (CUserMap insert path) is needed.
   RESOLVED (round R, PROTOCOL.md §13.13): the CUserMap insert path is the
-  base-dispatcher fill family S→C 72/3/240/256 (UserSimpleInfo, str name
+  base-dispatcher fill family S→C 72/69/240/256 (UserSimpleInfo, str name
   first — sub_4C4D20), fetched page-wise by C→S 64 (group1) / C→S 79
-  (group2). The reference server now answers64 with72 behind
+  (group2; round AA correction: the reply id is 69, not 3 — sub_4C50F2
+  is dispatched only by the base-table id69 branch). The reference server now answers64 with72 behind
   LOBBY_ROSTER=page (server-minted Player{n} names) and relays C→S 21 →
    S→C 24 behind ROOM_INVITE=relay — the invite-relay blocker closes. Still
-   open: group2/3/4 contents (79's fill shape is known; its push triggers
-   are now mapped = S→C 296 / 298 via the sub_59A573 listener, but the TW
-   session-list gate skips the fetch anyway; 240's fetch trigger and group3
-   semantics remain unmapped), roster refresh-on-presence (CLOSED round S:
+   RESOLVED round AA (PROTOCOL.md §13.13): group2 content + answer —
+   LOBBY_ROSTER=page now replies C→S79 with S→C69 (byte-identical to the
+   72 body); a real TW client still never asks (session-list gate;
+   S→C 296/298 prompt the fetch via sub_59A573 but hit the same gate).
+   Still open: group3 (240) server-side push event capture-needed —
+   round AA mapped its consumers (lobby-enter refresh + userid lookup,
+   no client fetch exists); group4 (256) TW no-op while the session list
+   is 0, roster refresh-on-presence (CLOSED round S:
    PROFILE_73=auto answers C→S 66 with the full MyPage/UserPage-73 body —
    self a7=1 arms dword_8D89E8 — and LOBBY_ROSTER=push sends bare S→C 316
    to stage-11 peers on entry/departure/disconnect; POST_LOBBY=id73 `[u32 0]`

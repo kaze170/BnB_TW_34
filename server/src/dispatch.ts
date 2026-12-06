@@ -411,7 +411,23 @@ export function registerLobbyHandlers(
     }
   });
   dispatcher.register(79, "lobbyPage79", (conn, reader) => {
-    conn.log.info(`${conn.ip} C→S 79 lobbyPage79: index=${reader.u16()}`);
+    // u16 absIndex = obj+2095 + rel (sub_4C4815, §13.1 step 3); pending
+    // obj+2096 set until the fill lands. Round AA (§13.13): the reply is
+    // **S→C 69** — sub_4C50F2 (the fill that clears pending 2096 and stores
+    // header 2095) is dispatched only by the base-table id69 branch; the
+    // earlier "S→C 3" attribution was a step-number misfile (decision 17).
+    // Same [u16 header, u8 count, rows] body as 72; TW never asks (§7.4's
+    // id4 count must be 0 → session list 0 → this fetch is gate-skipped).
+    const index = reader.u16();
+    conn.log.info(`${conn.ip} C→S 79 lobbyPage79: index=${index}`);
+    if (lobbyRoster !== "none" && conn.clientStage === 11) {
+      const entries = [...peers]
+        .filter((p) => p.clientStage === 11)
+        .slice(index, index + 11)
+        .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
+      conn.sendPacket(69, (w) => writeId72(w, index, entries));
+      conn.log.info(`${conn.ip} → S→C 69 group2Page: header=${index} count=${entries.length}`);
+    }
   });
   logOnly(299, "lobbyFlag299"); // mode predicates !sub_62138C ∧ sub_62136D
   // --- room ops (PROTOCOL.md §13.8/§13.9/§13.10) ---

@@ -409,7 +409,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 186 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 189 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
 
 | scope | ids | evidence |
 |---|---|---|
@@ -552,7 +552,7 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
 
 - `dword_8D61AC` = the **`CUserMap` singleton** (`TSingleton`, ctor L175424); its once-flags are zeroed with it (`sub_4C496C`, L175179 — reset path), so **314/64 fire on the first lobby entry of each CUserMap lifetime** (every fresh session).
 - Fresh login → lobby with default config: the client sends **314, 64, 297** (79 skipped as above; 299/264/304/11 are mode/config dependent).
-- All entry sends are fire-and-forget — the client never waits for a reply to any of them. The one send that *is* answered in the real flow is the **64 page fetch**: its pending flag (obj+1049) clears only when **S→C 72** lands (round R — `LOBBY_ROSTER=page`, §13.13).
+- All entry sends are fire-and-forget — the client never waits for a reply to any of them. The one send that *is* answered in the real flow is the **64 page fetch**: its pending flag (obj+1049) clears only when **S→C 72** lands (round R — `LOBBY_ROSTER=page`, §13.13). The step-3 **79** fetch pairs the same way with **S→C 69** (pending obj+2096; round AA) — but its session-list gate is 0 on TW, so it never fires.
 - **Second 314 trigger (round I)**: the guild-mark push **S→C 353** (broadcast
   listener `sub_59A573` → `sub_596A60`, L365209: `u8 code`; code 0 → `u32 mark,
   u8 idx` → `sub_606E15` mark-store update → the client **re-sends 314**,
@@ -931,8 +931,8 @@ fetches; every fill is a `CStage` base-dispatcher id (chain §13.7):
 | fetch (C→S) | fill (S→C) | vector | cap | evidence |
 |---|---|---|---|---|
 | **64** `[u16 absIndex]` — `sub_4C4798` (L175081): absIndex = obj+1047 + rel, pending obj+1049 blocks re-fetch | **72** `[u16 header, u8 count, count×UserSimpleInfo]` — `sub_4C5051` (L175495): stores header obj+1047, clears pending, stamp obj+1048 = `timeGetTime()` | +8 | 11 | entry-sequence step 2 (§13.1); the only fetch that fires on TW (session-list = 0 skips 79) |
-| **79** `[u16 absIndex]` — `sub_4C4815` (L175107), pending obj+2096 | **3** `[u16, u8 count, count×UserSimpleInfo]` — `sub_4C50F2` (L175538), header obj+2095 | +4200 | 11 | same shape; fires only when the session list > 0 (never on TW) |
-| — (fetch trigger unmapped) | **240** `[u8 count, count×UserSimpleInfo]` — `sub_4C5168` (L175571) | +8388 | 3 | no header/pending |
+| **79** `[u16 absIndex]` — `sub_4C4815` (L175107), pending obj+2096 | **69** `[u16, u8 count, count×UserSimpleInfo]` — `sub_4C50F2` (L175538), header obj+2095 — *round AA correction: this cell said "3" (a step-number misfile from §13.1's `#` column; the fill is dispatched only by the base-table id69 branch and is the sole clearer of pending 2096 / storer of header 2095, decision 17)* | +4200 | 11 | same shape; fires only when the session list > 0 (never on TW — §7.4's id4 count must be 0) |
+| — (no client fetch — no pending flag; pure push) | **240** `[u8 count, count×UserSimpleInfo]` — `sub_4C5168` (L175571) | +8388 | 3 | no header/pending. **Round AA**: group3 = a 3-slot *userid* list — consumers = the lobby-enter refresh loop (`sub_4EF2D0` L212162–79, mode-predicate `!sub_62138C ∧ sub_62136D` gated, rederives each entry's strings) and the name lookup in `sub_4C8D4C` (L179167–75: `_mbscmp` against entry+8 → match flag + `NotValidUserId` path); none of the four consumer UI paths sends a packet — the server-side push event is capture-needed |
 | — | **256** — `sub_4DB778` (L194978) → `sub_4C51BC` (L175599): `sessionListSize×[u8 present, (present → UserSimpleInfo, u32)]` + session-byte sync into `dword_8D1AD0+560` — **no-op while the TW session list is 0** | +9528 | 2 | loop bound = `sub_66249E(dword_8D1810)` |
 
 **UserSimpleInfo wire layout** — `sub_4C4D20` (L175353) read order (reader
@@ -962,9 +962,14 @@ the requested index. Names are **server-minted `Player{n}`**
 (`Connection.playerName` — no credential packet exists, §7) and every
 id-bearing u32 carries the connection's `playerSessionId`: the binary never
 names those fields, and **no located client path parses them** (post-R
-tracing below) — a uniform fill makes any read correct. 79 → 3 stays
-log-only (group-2 content unmapped); 240/256 are not pushed (fetch trigger
-unmapped / TW no-op).
+tracing below) — a uniform fill makes any read correct.
+**Round AA**: the same `page` mode now also answers **C→S 79 → S→C 69**
+(group-2, byte-identical body: header echo + stage-11 rows, cap 11) —
+though a real TW client never asks (§7.4 forces id4 `count = 0` → session
+list 0 → the enter-time gate skips 79; S→C 296/298 would prompt the fetch
+via the `sub_59A573` listener but still hit that gate). 240/256 are not
+pushed (group3's consumers are mapped — see below — but its server-side
+push event is capture-needed; 256 stays a TW no-op).
 
 **Invite relay**: `ROOM_INVITE=none|relay` (default `none`) — `relay`
 forwards C→S 21 to the connection whose `playerName` matches the request's
@@ -1128,7 +1133,7 @@ S→C 10:  [u8 flag=1 ^0x5A][u32 len ^mask, chunk-masked bytes]
 
 Test vector (default one-row table, name `Channel`, twelve fields 0) — raw stream = `0100070000004368616e6e656c` + 16 zero bytes (29 B).
 
-**Opposite-direction ids**: **C→S 79** `[u16 index]` is a lobby page/fetch (§13.1 row 3 — session-list-size-gated at enter, skipped right after login; also the S→C 3 group-2 fetch, §13.13) — already **absorbed as `lobbyPage79`** (log-only). **C→S 10** = `ReqDisconn` (`[empty]` L415069; `[str sessionName]` per session in the ErrLoginAlready report loop L410828, China multi-session) — never sent against this server (id4 status is always 0), stays unknown-id → warn (§8).
+**Opposite-direction ids**: **C→S 79** `[u16 index]` is a lobby page/fetch (§13.1 row 3 — session-list-size-gated at enter, skipped right after login; also the S→C 69 group-2 fetch, §13.13 — round AA correction of an earlier "S→C 3" misfile) — **absorbed as `lobbyPage79`** and answered with S→C 69 under `LOBBY_ROSTER=page` (stage 11 only; a real TW client never asks — session-list gate). **C→S 10** = `ReqDisconn` (`[empty]` L415069; `[str sessionName]` per session in the ErrLoginAlready report loop L410828, China multi-session) — never sent against this server (id4 status is always 0), stays unknown-id → warn (§8).
 
 **Reference-server knob**: `CHANNEL_TABLE=none|id79|id10` (default `none`; `server/src/protocol/channelTable.ts`):
 
