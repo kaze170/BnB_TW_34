@@ -608,10 +608,10 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | `a44` (176) | u32 | number → `"%d"` display (+4024); `a43` (172) stored at +128820 |
 | `a45/a47/a53` (180/188/212) | u32/u8/u32 | UserPage numerics (+129540/+129532/+129536) |
 | `a84/a85` (336/340) | u32 | UserPage stats; shown as `"%d"` = `a85 + a44` |
-| `a102` (408) | u8 (parse gated config(30)) | **content-visible flag**: ≠0 ∨ `a7==1` → show `a103`/gender; else **"Private"** label |
+| `a102` (408) | u8 (parsed unconditionally — config(30) gates only a149/a150) | **content-visible flag**: ≠0 ∨ `a7==1` → show `a103`/gender; else **"Private"** label |
 | `a103` (412) | str | status/message line shown when visible |
 | `a122` (488) | u32 | ≠0 → **"WinDrawLose" stats panel** (`sub_5A9B2D`, win-rate `%.2f%%`) |
-| `byte@345`, `a149/a150` (596/600) | u8 / u32×2 (config(30)) | `sub_5BFDD3` side panel (+8528/+8608/+8612) |
+| `byte@345` (unconditional); `a149/a150` (596/600) | u8; u32×2 (config(30)) | `sub_5BFDD3` side panel (+8528/+8608/+8612) |
 
 **Flow (round L)**: `C→S 66` (click-query) → S→C `73` → `sub_4DDDCB` opens `CUserPageDialog` (`a7=0`), whose fill `sub_598DF5` (L366991) **unconditionally sends `C→S 292 [str = a11]`** — no click, no wait — which the reference server absorbs (§13.4). MyPage/UserPage buttons additionally build `C→S 293/68/296 [str]` (`sub_58D1EB` L357905) and the shop stage sends `291` (`sub_585EFA` L352422) — **not absorbed** (unreachable without a profile/shop push). The 66 sender sets no pending state, so the pairing stays semantic, not timed.
 

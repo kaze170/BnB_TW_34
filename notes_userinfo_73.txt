@@ -59,12 +59,13 @@ sub_5986A0 (MyPage, L366403) / sub_598DF5 (UserPage, L366772):
   +212 a53 u32  UserPage → +129536
   +336 a84 u32  UserPage → +129524
   +340 a85 u32  UserPage → +129528; "%d" shows a85 + a44 (v20+v19)
-  +408 a102 u8  parse gated config(30); dialog+4144 = visible flag:
+  +408 a102 u8  parsed unconditionally (config(30) gates only +596/+600);
+                  dialog+4144 = visible flag:
                   !=0 OR a7==1 → show a103/gender; else "Private" label
   +412 a103 str status/message line when visible (else "Private")
   +488 a122 u32 !=0 → "WinDrawLose" stats panel sub_5A9B2D (this+64016):
                   label WinDrawLose, "%d" stat, "%.2f%%" win-rate
-  +345 (unnamed u8), +596 a149, +600 a150 (parse gated config(30))
+  +345 (unnamed u8, unconditional); +596 a149, +600 a150 (parse gated config(30))
                 → sub_5BFDD3 side panel (+8528/+8608/+8612),
                   also re-looks-up a11 via sub_662852(dword_8D1810,…)
   sub-panels: sub_59D742(+43468), sub_58EA53(+50076), sub_5A602C(+62520),
