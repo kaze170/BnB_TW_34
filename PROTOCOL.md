@@ -448,7 +448,7 @@ The client's own three-table **receive** pipeline (general `dword_9222A8` → ga
 | C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
 | Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
 | d1 (CRC32) frames | unused on TCP | documented for completeness only |
-
+| Capture-needed micro-ids | **open → notes** | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404), 105/106 (ChoosePeriod picker / empty ping), 392/394 (square sends), 65/70/74/81 (profile/social/shop single-sites) — all characterized in `notes_census_gaps.txt` (sections B/C) but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
 ---
 
 ## 12. Post-login game flow (traced in `CA.exe.c`)
