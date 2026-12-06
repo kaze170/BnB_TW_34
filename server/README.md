@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 151 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 152 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -193,7 +193,20 @@ Configuration (environment variables, see `src/config.ts`):
   characterized in `notes_census_gaps.txt` (shapes for 6/22/43/45/4, login
   region for 5/10/32, UDP game-transport family 2/4/7/8/9/10/11 on
   `CSendPacketUDP`); only 13 fires in a mapped flow and is absorbed — the rest
-  have no evidenced TW-flow trigger.
+  have no evidenced TW-flow trigger (round V then mapped the crash-upload
+  pair 7/8, below).
+- **crash-upload absorbs** (round V, §12.6): **C→S 7 crash-info** `[str]`
+  (two builders: `sub_62D843` reads `CA_Crash_info.nfo` ≤0x6400,
+  `sub_6589AD` reads `Crash_CA.dmp.log` ≤0x10000 — both delete the file)
+  is absorbed as `crashInfo7` (length + 120-char escaped preview), and
+  **C→S 8 dump transfer** as `crashDump8` — flag 0 header `[u8 0, u32]`
+  (`sub_65941E`) / flag 1 chunk `[u8 1, u32 len, bytes]` (`sub_65879D`,
+  ≤0x3E80, offset-driven by the client's reply to **S→C 9 [u32 offset]**,
+  `CStage::sub_4E1393` L199997 — opposite-direction id reuse). Both are
+  **ungated** (the crash sequences `sub_5CDF83`/`sub_5D2D3C` fire from any
+  stage) with no evidenced reply; chunk bytes are consumed byte-exact but
+  not logged. `registerAbsorb` grew a `name` parameter for these two
+  (they are not slot-stage ids).
 - **lobby roster + invite relay** (round R, §13.13): the `CUserMap` page
   fetch **C→S 64** is answered with **S→C 72** (`LOBBY_ROSTER=page`) —
   `UserSimpleInfo` entries byte-exact to `sub_4C4D20`'s read order with both

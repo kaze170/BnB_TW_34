@@ -2061,6 +2061,57 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+  test("crashInfo7 [str] + crashDump8 [u8 flag, u32(, bytes)] absorbed, malformed warns, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false); // ungated: crash can fire from any stage
+      // id7 — crash-info text (nfo / dmp.log builders write one masked-u16 str)
+      c.sendPacket(7, (w) => w.str("CA crashed at 0x401000"));
+      // id7 — multi-line log: newlines are escaped in the preview
+      c.sendPacket(7, (w) => w.str("line1\r\nline2"));
+      // id8 flag 0 = dump header [u8 0, u32 v]
+      c.sendPacket(8, (w) => {
+        w.u8(0);
+        w.u32(0x3e80);
+      });
+      // id8 flag 1 = data chunk [u8 1, u32 len, len bytes]
+      const chunk = new Uint8Array(8).fill(0x5a);
+      c.sendPacket(8, (w) => {
+        w.u8(1);
+        w.u32(8);
+        w.buf(chunk);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes('C→S 7 crashInfo7: len=22 text="CA crashed at 0x401000"'))).toBe(true);
+      expect(lines.some((l) => l.includes('C→S 7 crashInfo7: len=12 text="line1\\r\\nline2"'))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 8 crashDump8: flag=0 v=16000"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 8 crashDump8: flag=1 len=8"))).toBe(true);
+      // malformed: id8 unknown flag / id7 trailing byte → warn, kept
+      c.sendPacket(8, (w) => {
+        w.u8(7);
+        w.u32(1);
+      });
+      c.sendPacket(7, (w) => {
+        w.str("x");
+        w.u8(9);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("C→S 8 crashDump8: malformed (unknown flag 7)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 7 crashInfo7: malformed ("))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // crash upload has no evidenced reply
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
   test("userSelect71: [u8] selection echo absorbed, no response", async () => {
     const { lines, log } = captureLog();
     const harness = startHarness({ postLogin: "id13" }, log);

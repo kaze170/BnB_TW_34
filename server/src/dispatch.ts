@@ -246,6 +246,52 @@ export function registerPostLoginHandlers(dispatcher: Dispatcher): void {
       }
     },
   );
+
+  // C→S 7 = crash-info upload (round V, §12.6): sub_62D843 (L494271) reads
+  // %WINDIR%\CA_Crash_info.nfo (fopen "rt", ≤0x6400) → [str] and deletes the
+  // file; sub_6589AD (L533838) reads %WINDIR%\Crash_CA.dmp.log (≤0x10000) →
+  // same [str] wire. Triggers: crash-report case 3 of sub_5CDF83 (L409181,
+  // stage→10 then upload) and sub_5D2D3C case 3 → sub_5D22BF (L412374: id8
+  // header → id7 log → … → stage 10). No reply evidenced → absorb-only,
+  // ungated (a crash can fire from any stage).
+  registerAbsorb(
+    dispatcher,
+    7,
+    undefined,
+    (r) => {
+      const text = r.str();
+      const preview = text.slice(0, 120).replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+      const more = text.length > 120 ? "…" : "";
+      return `len=${text.length} text="${preview}${more}"`;
+    },
+    true,
+    "crashInfo7",
+  );
+
+  // C→S 8 = crash-dump transfer (round V, §12.6): flag 0 header
+  // [u8 0, u32 v] from sub_65941E (L534322; v = sub_658F1C dump-parse output,
+  // size/count semantics unmapped) and flag 1 data chunk [u8 1, u32 len, len
+  // raw bytes] from sub_65879D (L533739, ≤0x3E80 per chunk; offset-driven via
+  // sub_4DAA8D ← S→C 9 [u32 offset] in CStage::sub_4E1393 L199997). Flow B
+  // (sub_5D22BF) sends the flag-0 header before the id7 log. Absorb-only,
+  // ungated; chunk bytes are consumed byte-exact but not logged.
+  registerAbsorb(
+    dispatcher,
+    8,
+    undefined,
+    (r) => {
+      const kind = r.u8();
+      if (kind === 0) return `flag=0 v=${r.u32()}`;
+      if (kind === 1) {
+        const len = r.u32();
+        r.buf(len);
+        return `flag=1 len=${len}`;
+      }
+      throw new PayloadError(`unknown flag ${kind}`);
+    },
+    true,
+    "crashDump8",
+  );
 }
 
 /**
@@ -1068,18 +1114,19 @@ function registerAbsorb(
   stages: readonly number[] | undefined,
   describe: (r: PayloadReader) => string,
   strictTail = true,
+  name = `slotStage${id}`,
 ): void {
-  dispatcher.register(id, `slotStage${id}`, (conn, reader) => {
+  dispatcher.register(id, name, (conn, reader) => {
     try {
       const detail = describe(reader);
       if (strictTail && reader.remaining !== 0) {
         throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
       }
       const tail = reader.remaining > 0 ? ` tail=${reader.remaining} byte(s)` : "";
-      conn.log.info(`${conn.ip} C→S ${id} slotStage${id}: ${detail}${tail}`);
+      conn.log.info(`${conn.ip} C→S ${id} ${name}: ${detail}${tail}`);
     } catch (e) {
       if (e instanceof PayloadError) {
-        conn.log.warn(`${conn.ip} C→S ${id} slotStage${id}: malformed (${e.message})`);
+        conn.log.warn(`${conn.ip} C→S ${id} ${name}: malformed (${e.message})`);
         return;
       }
       throw e;

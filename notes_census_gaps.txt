@@ -117,8 +117,9 @@ B. CHARACTERIZED, NOT ABSORBED (no evidenced TW-flow trigger)
 - 6 (L205663 sub_4E75E8) — reply to S→C 7 (CLobbyStage dispatch case 7,
   L209442): [u8 count, count×(str name, u32 id)] via the dword_8D1810
   getters sub_662288/sub_662268; never fires (we don't send 7).
-- 7 (L494271 sub_62D843 near the 78 builder; L533856 sub_65879D file I/O),
-  8 (L533767/534346) — file/IO-ish.
+- 7/8 — RESOLVED round V (§12.6): 7 = crash-info [str] (sub_62D843 nfo /
+  sub_6589AD dmp.log), 8 = dump transfer flag0 header / flag1 chunk
+  (sub_65941E / sub_65879D; chunks offset-driven by S→C 9) — both absorbed.
 - 10 (L410828 sub_5CFA34 China login; L415069 status-2 ReqDisconn).
 - 20 (L184627 sub_4CF61D) — string arg.
 - 22 — nine sites (sub_453F3B L81421; CChatStage L188684/189535;
