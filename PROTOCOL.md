@@ -642,7 +642,7 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | **82** | (empty) | **field-map ack** (round T, §13.14): the client's reply to every S→C 78 after `sub_6631B1` parses the map — sole packet builder `sub_4DB48D` L194818; absorbed `lobbyState82`, ungated (general table §12.2) | L194818 |
 | **365** | (empty) | config(25) branch of the same handler (`sub_4DB48D` L194823 — sole builder): an extra ack when client config flag25 is on (absent key → 0 → never on the default client); absorbed `lobbyFlag365`, ungated (§13.14) | L194823 |
 
-Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (337 build sites across the binary): [`notes_c2s_census.txt`](notes_c2s_census.txt).
+Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (380 build sites across the binary — 206 ids after round Q's ids 2–63 backfill): [`notes_c2s_census.txt`](notes_c2s_census.txt).
 
 ### 13.5 Lobby-stage S→C dispatch (for the server)
 

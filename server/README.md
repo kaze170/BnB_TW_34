@@ -161,7 +161,7 @@ Configuration (environment variables, see `src/config.ts`):
   registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated — the
   tracker never reaches stage 20; reply not evidenced).
 - **census-gap triage + two more absorbs** (round N): diffing
-  [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids) against the
+  [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 206 after round Q's ids 2–63 backfill) against the
   dispatcher found 146 unhandled ids — characterized in
   [`notes_census_gaps.txt`](../notes_census_gaps.txt). Two fire inside mapped
   flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
@@ -322,7 +322,7 @@ Configuration (environment variables, see `src/config.ts`):
   id 64 — the 19 TCP ids below 64 are characterized in `notes_census_gaps.txt`
   (6 = session-list upload reply to S→C 7; 22 = `[u8,str]` instance-manager
   family, 9 senders; 43 = CQuestWnd quest action pairing S→C 78; 45 =
-  find-password dialog; 4 = login-dialog dual-string submit; 3/5/7/8/20/29/
+  find-password dialog; 4 = login-dialog dual-string submit; 3/5/7/8/10/20/29/
   32/34/35/36/37/44 decoded or region-tagged). Only **13** (heartbeat) and the
   crash-upload pair **7/8** (round V) fire in evidenced flows and are
   absorbed; the rest have no TW-flow trigger.
