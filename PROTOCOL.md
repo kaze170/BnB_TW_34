@@ -348,7 +348,7 @@ Reference file in repo: `multisvr.ssd` = 16 entries (`00 | 10 00 | ip port flag 
 
 | class | id | notable fields |
 |---|---|---|
-| `PUserInfoResult` | 73 | handler `sub_4DB0BC`; full read layout in §13.3 |
+| `PUserInfoResult` | 73 | handler `sub_4DB0BC` → `sub_4C6122` → `sub_4DDDCB`; layout **and field semantics** in §13.3 |
 | `PTimebombServer` | 186 | handler `sub_542762` |
 | `PTimebombClient` | 147 | C→S only |
 
@@ -369,7 +369,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 132 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 133 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -502,15 +502,15 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
 
 No client-side wait pairs any entry packet with a reply; the lobby renders from subsequent **server pushes**. The natural user-data push is the typed **S→C 73 `PUserInfoResult`** (§9):
 
-- registered into the **game table** `dword_8D8EC4/EC8[73]` by the `CServerPacketHandler<PUserInfoResult>` ctors — dispatched for **any stage** (§12.2); listener callbacks then fire via `sub_634131(CMainWnd, packet)`;
-- the **73 ↔ 297 pairing is inferred** (packet name + enter timing), not proven by a client-side wait — a real-server capture would settle it;
-- minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly.
+- registered into the **game table** `dword_8D8EC4/EC8[73]` by the `CServerPacketHandler<PUserInfoResult>` ctors — dispatched for **any stage** (§12.2); the subscriber callback is `sub_4DB0BC` → `CGameServerPacketHandler::sub_4C6122` → `sub_4DDDCB` (round L, §13.3);
+- the **73 ↔ 297 entry pairing is inferred** (packet name + enter timing), not proven by a client-side wait — but the **66 ↔ 73 profile pairing is semantically evidenced** (round L): the answer drives `sub_4DDDCB`'s UI (`present=0` → "NotRegisteredId" box, `a7=0` → `CUserPageDialog` + auto C→S 292, `a7=1` → `CMyPageDialog`); a real-server capture would still settle the entry-push question;
+- minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly. **Round-L caveat**: a real client renders `present=0` as its **"NotRegisteredId" message box** (§13.3), so `POST_LOBBY=id73` is a push-path test knob, not a UX-correct profile answer.
 
-Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]`.
+Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above).
 
 ### 13.3 S→C 73 `PUserInfoResult` read layout (`sub_4374A5`, L55956)
 
-Sequential wire order; the reader cursor starts at 2 (past the masked id, §8). Numeric widths are 1/2/4 bytes with the usual field masks (§4.4); `str` = masked `u16` length + chunk-masked bytes (§5, `sub_7231A0`). Slot letters `aN` = packet-object index in the decompiler (`a1[N]`) — **field semantics are unnamed** in the binary.
+Sequential wire order; the reader cursor starts at 2 (past the masked id, §8). Numeric widths are 1/2/4 bytes with the usual field masks (§4.4); `str` = masked `u16` length + chunk-masked bytes (§5, `sub_7231A0`). Slot letters `aN` = packet-object index in the decompiler (`a1[N]`). **Field semantics (round L)** are mapped from the consumers: subscriber `sub_4DB0BC` → `CGameServerPacketHandler::sub_4C6122` → `sub_4DDDCB` (L197274) → dialog fills `sub_5986A0` (`CMyPageDialog`) / `sub_598DF5` (`CUserPageDialog`).
 
 ```
 u32 present;                          // stop here when 0
@@ -529,6 +529,28 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 [if config flag30: u32 a149; u32 a150]
 ```
 
+**Consumer & semantics (round L)** — `sub_4DDDCB(a1, a2, a3=packet)` reads the parsed object:
+
+| slot (byte) | type | meaning — consumer evidence |
+|---|---|---|
+| `present` (36) | u32 | **0 → "NotRegisteredId" message box** (query miss); the parser also stops (above). ≠0 → dispatch on `a7` |
+| `a7` (28) | u32 | **page selector**: `1` → `CMyPageDialog` (own page), `0` → `CUserPageDialog` (other player), other value → "NotRegisteredId" box |
+| `a8` (32) | u8 | `CMyPageDialog` ctor mode arg + dialog result-4 VT call |
+| `a11` (44) | str | **id/name key**: session-list lookup `sub_662852(dword_8D1810, …)`; UserPage name line (+3928); **payload of the auto C→S 292**; shown instead of `a17` when config `sub_655101(4)` is on |
+| `a17` (68) | str | **nickname** — validated ≤12 chars with no `-1` chars (`sub_65AD0C(str,12)`); name line when config(4) is off |
+| `a23` (92) | str | MyPage display field (+4096, tooltip config(20)) |
+| `a29` (116) | str | both pages → +4048 (tooltip config(30)) |
+| `a35` (140) | u8 | **gender**: ≠0 → "Female" label/icon, 0 → "Male" |
+| `a44` (176) | u32 | number → `"%d"` display (+4024); `a43` (172) stored at +128820 |
+| `a45/a47/a53` (180/188/212) | u32/u8/u32 | UserPage numerics (+129540/+129532/+129536) |
+| `a84/a85` (336/340) | u32 | UserPage stats; shown as `"%d"` = `a85 + a44` |
+| `a102` (408) | u8 (parse gated config(30)) | **content-visible flag**: ≠0 ∨ `a7==1` → show `a103`/gender; else **"Private"** label |
+| `a103` (412) | str | status/message line shown when visible |
+| `a122` (488) | u32 | ≠0 → **"WinDrawLose" stats panel** (`sub_5A9B2D`, win-rate `%.2f%%`) |
+| `byte@345`, `a149/a150` (596/600) | u8 / u32×2 (config(30)) | `sub_5BFDD3` side panel (+8528/+8608/+8612) |
+
+**Flow (round L)**: `C→S 66` (click-query) → S→C `73` → `sub_4DDDCB` opens `CUserPageDialog` (`a7=0`), whose fill `sub_598DF5` (L366991) **unconditionally sends `C→S 292 [str = a11]`** — no click, no wait — which the reference server absorbs (§13.4). MyPage/UserPage buttons additionally build `C→S 293/68/296 [str]` (`sub_58D1EB` L357905) and the shop stage sends `291` (`sub_585EFA` L352422) — **not absorbed** (unreachable without a profile/shop push). The 66 sender sets no pending state, so the pairing stays semantic, not timed.
+
 ### 13.4 Other lobby-stage C→S triggers (after entry)
 
 | id | payload | trigger | site |
@@ -537,8 +559,9 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | **73** `[u8 count, count×u8]` | **state sync** (round I): `sub_4DBD68()` (L195318) pushes the per-room 3-bit local states (`sub_676E91` = value & 7) before stage changes — lobby entry `sub_630792` (then 389), lobby leave `sub_4E325D` and room leave `sub_4CE82E` (each then **12**), shop enter `sub_584313`, exit-confirm (L112652/L112732); skipped while the session list is empty. A second builder `sub_59601C` (L364650) re-pushes the array after `sub_676B16` mutates one entry. **Correction**: an earlier revision of this section attributed 389 to `sub_4DBD68()` — the function sends **73**. S→C 73 is the unrelated POST_LOBBY `PUserInfoResult` (§13.2, opposite-direction id reuse like 67). Absorb-only, no evidenced response | L195318, L364650 |
 | **12** (empty) | leave → **server select (stage 10)**: stage **VT+296** = `sub_4E325D` (L201954) runs `sub_4DBD68()` (→**73**), sends 12, sets `CMainWnd+256 = 1`, `sub_62F96A(mgr, 10)`; the room-leave path `sub_4CE82E` (L183756) does confirm → 73 + 12 → stage 10 (L183934); a third sender `sub_5EA1E7` (L431773) fires 12 after a **MoveToChannel** confirm with **no** 73 pair | L201959–65, L183934, L431890 |
 | **389** `[u32]` | lobby entry: **only sender** `sub_630792` (the S→C 381 handler) — sets stage 11 locally, runs `sub_4DBD68()` (→73 when the list is non-empty), then sends 389 `[u32 = sub_662547(list, 0)]`; the server tracker is still at 1 → gate `[1]` | L496907 |
-| **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). The profile response is **not evidenced** → absorb-only (parse + log, no push) | L136098, L197512, … |
+| **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). Profile answer **semantically evidenced** (round L, §13.3): S→C 73 drives `CUserPageDialog`/`CMyPageDialog`/NotRegisteredId, and the UserPage auto-sends C→S 292; the 66 sender sets no wait state → stays absorb-only (parse + log, no push) | L136098, L197512, … |
 | **80** `[u8 count, count×u8]` | `CNormalLobbyStrategy::sub_4F2D3A` (L214396) — same array as 73 but with `sub_4E865F`'s 12-substitution (record non-empty ∧ `sub_62132B()==128`); strategy vtable → lobby only → gate `[11]` | L214411 |
+| **292** `[str]` | **profile-visit auto-send** (round L): `CUserPageDialog` fill `sub_598DF5` (L366991) sends the viewed user's `a11` string unconditionally right after opening — no click, no wait. Absorb-only, ungated (the page can open wherever id73 arrives). Related **non-absorbed** profile/shop sends: `293/68/296 [str]` (`sub_58D1EB` L357905, MyPage buttons) and `291 [u32, u32 count, count×3×u32]` (`sub_585EFA` L352422, `CShopStageNew`) | L366991, L357905, L352422 |
 | 11 | flag5-gated system-info report (§13.1 row 8), also sent outside enter | L206001 |
 
 Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender census (337 build sites across the binary): [`notes_c2s_census.txt`](notes_c2s_census.txt).

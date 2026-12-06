@@ -1766,6 +1766,35 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+  test("profileVisit292: str absorbed, malformed warns, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      // UserPage auto-send (sub_598DF5 L366991): the viewed user's a11 id string
+      c.sendPacket(292, (w) => {
+        w.str("Alice");
+      });
+      // malformed: str claims 100 bytes, provides none → PayloadError → warn
+      c.sendPacket(292, (w) => {
+        w.u16(100);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes('C→S 292 profileVisit292: target="Alice"'))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 292 profileVisit292: malformed"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // absorb-only, no response evidenced
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
   test("roomStateSync73: state array logged, no response", async () => {
     const { lines, log } = captureLog();
     const harness = startHarness({ postLogin: "id13" }, log);

@@ -18,8 +18,8 @@
  *
  * Stage scoping (§10 item 5): handlers register the clientStage values their
  * sender can legitimately run in (see Dispatcher.register's `stages`); the
- * entry sequence, C→S 12, and the round-I state-sync/click ids 73/66 are
- * deliberately ungated — their senders span stages the tracker does not fully
+ * entry sequence, C→S 12, the round-I state-sync/click ids 73/66, and the
+ * round-L profile-visit 292 are deliberately ungated — their senders span stages the tracker does not fully
  * enumerate (§10 status; senders inventoried in notes_c2s_census.txt).
  * Round J adds the C→S 85–104 slot-stage side-protocol (§13.12).
  */
@@ -175,7 +175,9 @@ export function registerPostLoginHandlers(dispatcher: Dispatcher): void {
  * POST_LOBBY=id73 answers the unconditional 297 with the typed S→C 73
  * PUserInfoResult carrying only `present = 0` (sub_4374A5 stops after the
  * first u32 when it is 0). The 73↔297 pairing is inferred from the packet
- * name + timing, not proven by a client-side wait (§13.2).
+ * name + timing, not proven by a client-side wait (§13.2). Round-L caveat:
+ * a real client renders present=0 as its "NotRegisteredId" message box
+ * (sub_4DDDCB, §13.3) — this knob tests the push path, not profile UX.
  */
 export function registerLobbyHandlers(
   dispatcher: Dispatcher,
@@ -686,7 +688,10 @@ export function registerLobbyHandlers(
   // (CRoomDetailInfoDialog::sub_49473C L136098), game-id list row
   // (CGameIdListDlg::sub_46F6DF), couple-propose button; type 1 = session
   // click + index (CStage::sub_4DE34D/sub_4DE3F0, which also push C→S 305).
-  // The profile response is NOT evidenced — absorb only (§13.4/README).
+  // Profile answer semantically evidenced (round L, §13.3): S→C 73 drives
+  // sub_4DDDCB → CUserPageDialog/CMyPageDialog/NotRegisteredId; the sender
+  // still sets no wait state, so 66 stays absorb-only — and the UserPage
+  // auto-answers with C→S 292 (registered below).
   dispatcher.register(66, "userQuery66", (conn, reader) => {
     try {
       const target = reader.str();
@@ -699,6 +704,25 @@ export function registerLobbyHandlers(
     } catch (e) {
       if (e instanceof PayloadError) {
         conn.log.warn(`${conn.ip} C→S 66 userQuery66: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  });
+
+  // C→S 292 = profile-visit follow-up (round L, §13.3/§13.4): opening a
+  // CUserPageDialog (S→C 73 present≠0 ∧ a7=0) re-sends the viewed user's
+  // a11 id string — the single build site sub_598DF5 (L366991) fires it
+  // unconditionally after the fill, no click, no response expected.
+  // Absorb-only; ungated because the page can open wherever id73 arrives.
+  dispatcher.register(292, "profileVisit292", (conn, reader) => {
+    try {
+      const target = reader.str();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 292 profileVisit292: target="${target}"`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 292 profileVisit292: malformed (${e.message})`);
         return;
       }
       throw e;

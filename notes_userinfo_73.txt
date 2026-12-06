@@ -1,0 +1,120 @@
+Task L — PUserInfoResult (S→C 73) semantics + C→S 66↔73 pairing (round L)
+=========================================================================
+All line refs = CA.exe.c (Hex-Rays decompile).
+
+A. CONSUMER CHAIN (who reads the parsed packet)
+-----------------------------------------------
+- CServerPacketHandler<PUserInfoResult>::ctor  L197972
+  (possible_ctor_or_dtor_1): *this = vftable 0x8089AC;
+  sub_4DD184(dword_8D8EC4, this, 73, sub_4DB0BC)  — subscribes to id73
+  in the GAME table (dtor twin possible_ctor_or_dtor_2 L199535 uses
+  sub_4E0C46 = unsubscribe).
+- sub_4DB0BC (L194572) = thunk: a1->VT+12(a1, packet) — fires per
+  registered subscriber before any stage VT parse (§12.2 ladder).
+- VT+12 slot → CGameServerPacketHandler::sub_4C6122 (L176794, RTTI
+  mixin CGameServerPacketHandler<PUserInfoResult>) → sub_4DDDCB
+  (L197274) = THE 73 consumer. Field-offset proof: reads a3+36
+  (=a1[9] present), a3+28 (=a1[7] a7), a3+32 (=a1[8] a8).
+- Stages carrying the mixin: CStage/CChatStage/CSessionStage/CSlotStage/
+  CChattingStage/CCreditStage (RTTI comments L176773…).
+
+B. sub_4DDDCB SEMANTICS (a3 = packet)
+--------------------------------------
+  present = *(a3+36):
+    == 0  → message box "NotRegisteredId" (string table dword_8D1928),
+            sub_47B181(...) then return.
+    != 0 → dispatch on a7 = *(a3+28):
+      a7 == 1 → CMyPageDialog::ctor (own page): args (a2, a8=*(a3+32),
+            a1[14], stage+180); sub_5986A0(dword_8D89E8, a3) fills it;
+            modal result 4/5/6 → "/go %s" chat (existing VT+284 path).
+      a7 == 0 → CUserPageDialog::ctor (other player's page): skip if
+            dword_8D89EC already open; sub_598DF5(dword_8D89EC, a3)
+            fills it; modal → "/go %s" / sub_4DCF57.
+      else    → "NotRegisteredId" box (same as present==0).
+- CUserPageDialog fill sub_598DF5 (L366772) ALWAYS ends with:
+      CSendPacket ctor id 292 → append a1[11] str (this+3928 copy)
+      → sub_5FDCA3 send.  ⇒ C→S 292 [str] = profile-visit auto-send,
+      single build site L366991, no click, no wait.
+
+C. DIALOG FILL FIELD MAP (packet-object byte → meaning)
+--------------------------------------------------------
+sub_5986A0 (MyPage, L366403) / sub_598DF5 (UserPage, L366772):
+  +28  a7      page selector (see B)
+  +32  a8      MyPage ctor mode
+  +36  present query-ok flag (0 → box)
+  +44  a11 str id/name key: session-list lookup sub_662852(dword_8D1810,
+                  str→sub_6626E2 find-by-name); UserPage → +3928;
+                  control+3960 when config sub_655101(4) ON;
+                  ** payload of auto C→S 292 **
+  +68  a17 str nickname: sub_65AD0C(str,12) = len<=12 and no -1 chars;
+                  control+3960 when config(4) OFF; UserPage → +129452
+  +92  a23 str  MyPage → +4096 (+tooltip config sub_6550AD(20))
+  +116 a29 str  both → +4048 (+tooltip config(30))
+  +140 a35 u8   GENDER: !=0 → "Female" label/icon (this+1744=4),
+                  else "Male" (this+1124=4); string-table keys Female/Male
+  +172 a43 u32  MyPage → +128820
+  +176 a44 u32  number → "%d" at +4024 (both pages)
+  +180 a45 u32  UserPage → +129540
+  +188 a47 u8   UserPage → +129532
+  +212 a53 u32  UserPage → +129536
+  +336 a84 u32  UserPage → +129524
+  +340 a85 u32  UserPage → +129528; "%d" shows a85 + a44 (v20+v19)
+  +408 a102 u8  parse gated config(30); dialog+4144 = visible flag:
+                  !=0 OR a7==1 → show a103/gender; else "Private" label
+  +412 a103 str status/message line when visible (else "Private")
+  +488 a122 u32 !=0 → "WinDrawLose" stats panel sub_5A9B2D (this+64016):
+                  label WinDrawLose, "%d" stat, "%.2f%%" win-rate
+  +345 (unnamed u8), +596 a149, +600 a150 (parse gated config(30))
+                → sub_5BFDD3 side panel (+8528/+8608/+8612),
+                  also re-looks-up a11 via sub_662852(dword_8D1810,…)
+  sub-panels: sub_59D742(+43468), sub_58EA53(+50076), sub_5A602C(+62520),
+                  sub_5A9B2D(+64016), sub_5BFDD3(+64204).
+- "Private" string-table key appears whenever content is hidden.
+
+D. PAIRING VERDICT (66 ↔ 73 ↔ 292)
+------------------------------------
+- C→S 66 senders (round I): CRoomDetailInfoDialog::sub_49473C L136081 —
+  row click → [str name][u8 type=0]; NO pending/wait state set.
+- S→C 73 arrives → sub_4DDDCB → UserPage/MyPage/box — the UI change IS
+  the response (semantic pairing, no timer/handshake).
+- UserPage then auto-sends C→S 292 [str=a11] (visit log / re-key).
+- ⇒ pairing evidenced semantically; still no wire capture → 66 stays
+  absorb-only (decision 15/16 stand); 292 newly absorbed (ungated).
+- POST_LOBBY=id73 pushes [u32 0] → parser writes a1[9]=0 via overrun
+  reads → real client shows "NotRegisteredId" box: knob = push-path
+  test only (documented §13.2/README/config).
+
+E. OTHER PROFILE/SHOP SENDS (NOT absorbed — unreachable today)
+---------------------------------------------------------------
+- C→S 293/68/296 [str]: sub_58D1EB L357905 (MyPage button actions,
+  called from sub_59344C L362775 / sub_59521E L364117); re-ids the same
+  packet (sub_5FDBE8) to 68, and 296 when *(this+3065)==0.
+- C→S 291 [u32, u32 count, count×3×u32]: sub_585EFA L352422, called
+  from CShopStageNew VT method L355540; also sends C→S 364 "/sc".
+- Both only reachable after a profile/shop push our server never sends.
+
+F. SERVER CHANGES (this round)
+------------------------------
+- dispatch.ts: register(292, "profileVisit292") — parse str, strict
+  tail, info/warn logs, ungated; 66 comment upgraded; lobby header
+  notes the NotRegisteredId caveat + ungated list includes 292.
+- config.ts: POST_LOBBY header caveat.
+- test/handshake.test.ts: +1 test "profileVisit292: str absorbed,
+  malformed warns, no response" → 133 total.
+- PROTOCOL.md: §13.2 (consumer chain + pairing + box caveat), §13.3
+  (semantics table + flow), §13.4 row66 upgraded + row292 added,
+  §9 row73, L372 count.
+- server/README.md: knob row caveat, round-L prose, two not-yet
+  bullets updated (semantics closed; pairing residual = timing/shape
+  capture).
+
+G. CONFIDENCE
+-------------
+- High: consumer chain (subscription ctor → thunk → sub_4DDDCB field
+  offsets), a7/present dispatch, a35 gender, a102/a103 Private logic,
+  292 payload+site, 66 no-wait.
+- Medium: a11 = id/key (lookup by name + 292 payload + config(4) line)
+  vs guild-name reading — manager sub_6626E2 is a by-string find in the
+  session/user list (sub_662547/66255D read its records for C→S 389),
+  so id/name is the supported reading.
+- Untested: against the real client (no CA.exe run here).

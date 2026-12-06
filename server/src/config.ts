@@ -18,6 +18,7 @@
  *   POST_LOBBY          none | id73                        (default none — see PROTOCOL.md §13.2)
  *                        none   → C→S 297 (lobby hello) is only logged
  *                        id73   → answer 297 with S→C 73 PUserInfoResult [u32 present=0]
+ *                                 (real client shows "NotRegisteredId" box on present=0 — test knob)
  *   ROOM_JOIN           none | success | fail              (default none — see PROTOCOL.md §13.9)
  *                        none     → C→S 76 (join room) is only logged
  *                        success  → VALIDATED answer: roomNo (=slot) must exist in the

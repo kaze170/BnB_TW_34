@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 132 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 133 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 absorb + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -37,7 +37,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `SEND_ID67` | `auto` | `auto` infers flag37 from id0's u32 count (N=5 → `false`), or force `true`/`false` |
 | `SERVER_LIST` | `noop` | `noop` = id1 flag0 (client keeps its local server list); `self` = id1 carries a multisvr.ssd list advertising `ADVERTISED_HOST:PORT` |
 | `POST_LOGIN` | `none` | stage push after the id51 reply (PROTOCOL.md §12.4): `none` = stay on the CLoginStage screen; `id13` = empty S→C 13 → client goes lobby(11)/square(20) per its config; `id381` = empty S→C 381 → lobby(11) and the client replies C→S 389 `[u32]` |
-| `POST_LOBBY` | `none` | lobby-entry answer (PROTOCOL.md §13.2): `none` = only log the entry sequence; `id73` = answer the client's unconditional C→S 297 with S→C 73 `PUserInfoResult [u32 present=0]` |
+| `POST_LOBBY` | `none` | lobby-entry answer (PROTOCOL.md §13.2): `none` = only log the entry sequence; `id73` = answer the client's unconditional C→S 297 with S→C 73 `PUserInfoResult [u32 present=0]` — round-L caveat: a real client shows its **"NotRegisteredId" box** on `present=0`, so this is a push-path test knob, not a UX-correct profile answer |
 | `ROOM_JOIN` | `none` | answer the client's C→S 76 join-room (PROTOCOL.md §13.9): `none` = log only; `success` = **validated** — roomNo (=slot) must exist (else 83 `[u8 2]` CantJoinRoom) and a password room must match (else **83 `[u8 1]` WrongPassword**, §13.7), then S→C 83 `[u8 0, u16 slot, u8 0, u8 0]` (client → stage 12), stage unchanged on failure; `fail` = always 83 `[u8 2]`. The parser (`src/protocol/join76.ts`) matches all three §13.8 shapes — dialog, exchange-dialog (`u8 1` + str), exchange-invite (`u8 0`, no str) — and warns+drop on anything else |
 | `ROOM_CREATE` | `none` | answer the client's C→S 75 create-room, Normal layout (PROTOCOL.md §13.10): `none` = raw log only; `success` = register in `src/rooms.ts` (lowest free slot 0..559, monotonic sessionId, 2nd str = password) → S→C 82 `[u16 slot, u32 sessionId, u8 0×3]` (client → stage 12) + id85 broadcast to lobby peers when `ROOM_LIST≠none`; `fail` = 82 `[u8 2]` NoEmptySlot (also returned when the vector is full) |
 | `ROOM_LIST` | `none` | room-list pushes (PROTOCOL.md §13.7): `none` = no 85/88/89 traffic (creates still register); `single`/`multi` = **seed size** 1/3 — first lobby entry (C→S 11) seeds open rooms (slot 0 / slots 0..2, names `ROOM_NAME` / `` `${ROOM_NAME} ${slot}` ``), and **every** entry then pushes S→C 85 for all known rooms in slot order (+18 pwd flag 1 for password rooms, +33 members / +39 capacity=8 so the join button enables via `sub_4E3AC9`); member changes broadcast 88 mask `0x004` (`+33`) and room deletion (solo leave / disconnect vacate) broadcasts 89 (sid-guarded clear) to lobby peers |
@@ -104,9 +104,12 @@ Configuration (environment variables, see `src/config.ts`):
   lobby-only → gate `[11]`) — they fire before stage changes (entry, lobby/room
   leave →12, shop, exit-confirm); **C→S 66** `[str, u8 type(, u8 idx)]` is the
   click-query behind the room-detail seat row (type 0 = user, type 1 = session
-  + index). All three are **absorb-only** (parse + validate + log; no evidenced
-  response — the profile reply for 66 is not in the binary), malformed shapes
-  warn without dropping the connection. This round also corrected §13.4: the
+  + index). All three are **absorb-only** (parse + validate + log; malformed
+  shapes warn without dropping the connection). Round L evidenced the profile
+  **answer path** (S→C 73 → `CUserPageDialog`/`CMyPageDialog`/NotRegisteredId,
+  §13.3) and its follow-up: opening a UserPage auto-sends **C→S 292 `[str]`**
+  (viewed user's id, `sub_598DF5` L366991) — now absorbed as `profileVisit292`
+  (ungated, no response), so 66 itself stays absorb-only (no client wait). This round also corrected §13.4: the
   leave flow pairs 12 with **73**, not 389 (389's only sender is the S→C 381
   handler `sub_630792`).
 - **slot-stage side-protocol** (round J, §13.12): the in-room client builds
@@ -185,13 +188,16 @@ Configuration (environment variables, see `src/config.ts`):
   game table → stage VT+184 chain is the client's S→C path, mapped in
   `notes_dispatch_tables.txt`; the server mirrors it on the C→S side with
   stage-scoped handlers (above) instead of replicating the table structure.
-- The full `PUserInfoResult` (id73) body beyond `present=0` — layout is in §13.3; field
-  semantics remain unnamed in the binary.
+- The full `PUserInfoResult` (id73) body beyond `present=0` — layout **and field
+  semantics** are in §13.3 (round L: `a7` page selector, `a35` gender, `a102`
+  visible-flag, `a122` stats panel, …); what remains open is the *entry-push*
+  (73↔297) pairing itself, which is still inferred from name + timing.
 - Account credential packet (the accounts table + `verifyAccount` are ready to be wired;
   login currently records attempts with `ok=true` only).
-- **Click/profile pairing**: C→S 66 is absorbed, but no client-side wait or
-  handler ties it to a response — if a real-server capture shows the answer
-  (likely typed S→C 73 `PUserInfoResult`), wire it behind a knob.
+- **Click/profile pairing**: C→S 66 is absorbed; round L evidenced the answer
+  shape (S→C 73 → page dialogs + auto C→S 292, §13.3) but no client-side wait
+  times it — if a real-server capture pins the response timing/body, wire a
+  knob for it (and decide whether 292 needs a reply).
 - **Slot-stage responses**: C→S 85–104 are absorbed (§13.12), but no client
   wait evidences what the reference server answers (start-game 93, slot
   setters 85–92, …) — a real-server capture would settle it. C→S 100's
