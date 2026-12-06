@@ -31,9 +31,6 @@ export class FrameError extends Error {}
 const MASK16 = 0xa569;
 const MASK32 = 0x96ca5395;
 
-function be16(v: number): [number, number] {
-  return [(v >>> 8) & 0xff, v & 0xff];
-}
 function be32(v: number): [number, number, number, number] {
   return [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
 }

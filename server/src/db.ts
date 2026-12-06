@@ -9,7 +9,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { dirname } from "node:path";
 import { mkdirSync } from "node:fs";
 
@@ -111,9 +111,4 @@ export class Store {
 
 function hashPassword(password: string, saltHex: string): string {
   return scryptSync(password, saltHex, 32).toString("hex");
-}
-
-/** Stable short hash for logging (not security-sensitive). */
-export function shortHash(data: Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex").slice(0, 16);
 }
