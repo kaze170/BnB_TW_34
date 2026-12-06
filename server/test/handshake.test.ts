@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { loadConfig, type ServerConfig } from "../src/config.ts";
+import { type ServerConfig } from "../src/config.ts";
 import { Store } from "../src/db.ts";
 import {
   createRoomNotifier,
@@ -20,7 +20,7 @@ import { nullLogger } from "../src/log.ts";
 import type { Connection, Logger } from "../src/net/connection.ts";
 import { RoomRegistry } from "../src/rooms.ts";
 import { ClientSim } from "./clientSim.ts";
-import { decodeFrameD3, encodeFrameD2, peekId } from "../src/protocol/frame.ts";
+import { encodeFrameD2 } from "../src/protocol/frame.ts";
 import { buildChannelTableStream, defaultChannelTableRows } from "../src/protocol/channelTable.ts";
 import { PayloadReader, PayloadWriter } from "../src/protocol/primitives.ts";
 
@@ -1449,7 +1449,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
   });
 
   test("ROOM_LIST=none: member changes and deletion emit no 88/89", async () => {
-    const { lines, log } = captureLog();
+    const { log } = captureLog();
     const harness = startHarness(
       { postLogin: "id13", roomList: "none", roomCreate: "success", roomJoin: "success", roomLeave: "id156" },
       log,
