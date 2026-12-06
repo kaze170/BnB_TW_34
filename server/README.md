@@ -258,6 +258,13 @@ Configuration (environment variables, see `src/config.ts`):
   lists both stage-20 occupants while the first stays silent (the
   capture-needed join-broadcast gap, asserted), and the knob-off default
   absorbs 368 without any list.
+  Round AA answers the **C→S 79 group-2 page** (`LOBBY_ROSTER=page|push`)
+  with **S→C 69** — byte-identical body to 72 (header echo + stage-11 rows,
+  cap 11) behind gate `clientStage === 11`; tests assert the multi-peer
+  byte-exact body, the knob-off silence and the stage-11 gate. A real TW
+  client never asks (§7.4 id4 count=0 → session list 0 → the enter-gate
+  skips 79), and the old “S→C 3” attribution was a step-number misfile
+  corrected in place (§13.13).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
