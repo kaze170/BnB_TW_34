@@ -462,7 +462,7 @@ Resolves the §11 open item. Line numbers refer to `CA.exe.c`.
    - **b. Login** (the **only** login exchange in the binary — `sub_626F1D` has the single call chain `sub_627BE2` ← `sub_62956C`): send id0, then synchronously wait (`sub_660FCB`, 10 s each, GetPacket polled every 100 ms) for **192 → 2 → [67 if flag37] → 1 → 51** in order. Any other id or timeout → `sub_6613C0` (close) + "ErrCannotLogin"/"ErrLoginNoReply". Success → return 2 (`sub_627BE2` maps 0→"ErrCannotLogin", 1→"ErrLoginNoReply").
    - **c.** Local init (resources, display, FX) — no wire traffic.
 2. Stage system init `sub_62F7C8` (L496107): requested stage = **1**; factory `sub_63394B(CMainWnd, 1)` constructs **stage 1 = `CLoginStage`** (ctor L412084; 0x1ACC bytes, or 0x9B04 when `sub_655101(4)`).
-3. Main loop `CFxApp::sub_627214` (L497206): every ~5 ms → stage sync (`sub_63394B` when requested ≠ current) + packet pump (`sub_630E7D` → `sub_630C3B`).
+3. Main loop `CFxApp::sub_627214` (L488193): every ~5 ms → stage sync (`sub_63394B` when requested ≠ current) + packet pump (`sub_630E7D` → `sub_630C3B`).
 
 Login replies are consumed directly by `sub_660FCB`/GetPacket and **never reach the stage dispatcher**; anything the server sends after id51 stays buffered until the pump parses it.
 
