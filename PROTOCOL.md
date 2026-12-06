@@ -952,8 +952,10 @@ u32(+188) · u32(+232) · u32(+236) · u8(+248) · u32(+260) ·
 - **`sub_6214E5()`** = `sub_62132B() ∈ {120, 121}` (L483147) — false in the
   lobby, so the trailing u16 is absent.
 - Derived client-side only: +92 = table lookup keyed by +80 (`sub_63812B` →
-  `sub_61C8CF`; a miss clears the string, so any u32 fill is safe), +192 from
-  +188 (`sub_6379DB`), +236 consumed by `sub_4495CE` — none are on the wire.
+  `sub_61C8CF`; a miss clears the string, so any u32 fill is safe) and +192
+  from +188 (`sub_6379DB`) are **not on the wire**; the wire `u32(+236)` **is
+  sent** but consumed by `sub_4495CE` (XOR-encoded into the embedded +236
+  buffer, never stored raw), so any fill is safe there too.
 
 **Server wiring (round R)**: `LOBBY_ROSTER=none|page` (default `none`) —
 `page` answers C→S 64 with S→C 72: entries = connections in stage 11 (peers
