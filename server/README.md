@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 182 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (27 knobs) + square entry 100→368 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 186 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (27 knobs) + square entry 100→368 + square player list 328/367 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -50,7 +50,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `LOBBY_STATE` | `none` | lobby-state field map (PROTOCOL.md §13.14, round T): `none` = no push; `id78` = on every lobby entry (C→S 297) push S→C 78 `[u32 count, count×(u32 key, str value)]` with all connected players as `(playerSessionId → playerName)` — the client clears + refills its id→string map (`sub_649EB8`; display-string / name carrier for profile & dialog lookups) and replies `C→S 9 [u32]` (first push only — stage+97 latch, absorbed as `loginState9`) + `C→S 82 [empty]` (always, absorbed `lobbyState82`) + `C→S 365 [empty]` (client config25, absorbed `lobbyFlag365`) — the reply absorbs stay registered even when the knob is off. Real-server trigger/content = capture-needed |
 | `ROOM_INVITE` | `none` | C→S 21 invite relay (PROTOCOL.md §13.4/§13.13): `none` = absorb + log only (round P); `relay` = forward to the connection whose minted `playerName` matches, delivering S→C 24 `[u16 room.slot, u32 room.sessionId, str inviterName, str room.password]` (flag0 shape; inviter's room via `RoomRegistry.findByMember`) to the target — unknown name / self-target / inviter roomless → warn, no push (no evidenced ack either) |
 | `CHANNEL_TABLE` | `none` | channel-table push (PROTOCOL.md §13.15, round W): `none` = no push; `id79` = S→C 79 `[u32 echo=0, u8 1, stream]` between the id51 recipe and id4 — the only window the client accepts (stage+97 latch set at id4; echo must equal its local `channel2_???.ssd` checksum, 0 on a fresh install) — applied via `sub_65D2A1` into `CChannelCache` and written back to the local file; `id10` = S→C 10 `[u8 1, stream]` right after id4 — ungated, same stream minus the echo. Stream = one row (`Channel`, twelve fields 0, LE layout in §13.15); content policy is static (row semantics need a capture) |
-| `SQUARE_ENTRY` | `none` | square entry (PROTOCOL.md §13.16, round Y): `none` = no push; `id100` = after the POST_LOGIN block push S→C 100 `[u16 20]` (stage directive — `sub_4DBE0A` ignores any other value) → the client builds `CSquareStage` and answers **C→S 368 `[empty]`**, absorbed as `squareArrival368` (ungated, strict; vacates room membership like `lobbyArrival78` and sets `clientStage = 20`). Combine with POST_LOGIN: `none`+`id100` = login → square, `id13`+`id100` = lobby → square. Square content (roster/objects) is unmapped — the square renders empty; the other four 368 paths need a stage-code 120/121 square channel |
+| `SQUARE_ENTRY` | `none` | square entry (PROTOCOL.md §13.16, round Y): `none` = no push; `id100` = after the POST_LOGIN block push S→C 100 `[u16 20]` (stage directive — `sub_4DBE0A` ignores any other value) → the client builds `CSquareStage` and answers **C→S 368 `[empty]`**, absorbed as `squareArrival368` (ungated, strict; vacates room membership like `lobbyArrival78` and sets `clientStage = 20`). Combine with POST_LOGIN: `none`+`id100` = login → square, `id13`+`id100` = lobby → square. **On the 368 arrival the server answers S→C 328 square player list** (stage-20 occupants, §13.17) and absorbs the **C→S 367** ack (gate `[20]`). Square objects/positions, join-broadcast to existing occupants, and the stage-code 120/121 368 paths stay capture-needed |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
 | `DB_PATH` | `data/bnb.sqlite` | SQLite file (accounts scaffold + login attempts) |
@@ -250,6 +250,14 @@ Configuration (environment variables, see `src/config.ts`):
   reports `client stage 20` in its drop warn), the knob-off default stays
   silent while the absorb remains registered, and a malformed 368 warns
   without touching the tracker.
+  Round Z completes the square flow (§13.17): on that 368 arrival the
+  server pushes the **S→C 328** square player list — every row field is
+  asserted against the `sub_5EF80B`/`sub_43801F` read order (idx, session
+  u32, UserSimpleInfo, zero-filled masks/grid/accessory counts) — the
+  client's **C→S 367** ack lands behind gate `[20]`, a second arrival
+  lists both stage-20 occupants while the first stays silent (the
+  capture-needed join-broadcast gap, asserted), and the knob-off default
+  absorbs 368 without any list.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -316,8 +324,10 @@ Configuration (environment variables, see `src/config.ts`):
   count `0x004` fires),
   the **S→C 100** stage push now ships behind `SQUARE_ENTRY` (round Y, §13.16 —
   S→C 78 ships behind `LOBBY_STATE=id78`, round T, and S→C 79/10 behind
-  `CHANNEL_TABLE`, round W); what stays unmapped is square *content*
-  (roster/objects) and the stage-code 120/121 branches of the 368 senders,
+  `CHANNEL_TABLE`, round W); the square *player list* ships behind the
+  same knob (round Z, §13.17). What stays unmapped is square objects and
+  the 366/373–380/382 family, the join-broadcast to existing square
+  occupants, and the stage-code 120/121 branches of the 368 senders,
   and per-room member kick/owner rules (membership is a plain
   set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
   mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*

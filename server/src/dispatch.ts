@@ -36,12 +36,13 @@ import type {
   RoomLeaveMode,
   RoomListMode,
   RoomQuickJoinMode,
+  SquareEntryMode,
 } from "./config.ts";
 import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
-import { writeId24, writeId72, writeId78 } from "./protocol/roster.ts";
+import { writeId24, writeId328, writeId72, writeId78 } from "./protocol/roster.ts";
 import { writeId73, writeId73Miss } from "./protocol/puserinfo73.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
@@ -341,6 +342,12 @@ export function registerLobbyHandlers(
     lobbyState: LobbyStateMode;
     /** C→S 21 invite → S→C 24 relay (round R, §13.4) — `none` = absorb only (default). */
     roomInvite: RoomInviteMode;
+    /**
+     * Square entry (rounds Y/Z, §13.16/§13.17): `id100` = after the client's
+     * C→S 368 arrival, push the S→C 328 square player list (stage-20 peers);
+     * `none` = no list push (default —368 still absorbed).
+     */
+    squareEntry: SquareEntryMode;
     /** All accepted connections — roster source (stage-11 peers) + invite targets. */
     peers: Set<Connection>;
     /** Server-side room state (§13.7) — one registry per harness/server. */
@@ -366,6 +373,7 @@ export function registerLobbyHandlers(
     profile73,
     lobbyState,
     roomInvite,
+    squareEntry,
     peers,
     rooms,
     notifier,
@@ -761,7 +769,30 @@ export function registerLobbyHandlers(
       else notifier.membersChanged(vacated.room);
     }
     conn.setClientStage(20, "C→S 368 square arrival");
+    // Round Z (§13.17): the evidenced square flow — after its arrival the
+    // client's sub_5F08BF waits for the player list (gate this+17244, set by
+    // the stage transition that precedes the 368 send at L195374-195375).
+    // Stage-20 occupants only (mirror of the lobby roster's stage-11 filter);
+    // join-broadcast to players already in the square is capture-needed.
+    if (squareEntry === "id100") {
+      const entries = [...peers]
+        .filter((p) => p.clientStage === 20)
+        .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
+      conn.sendPacket(328, (w) => writeId328(w, entries));
+      conn.log.info(`${conn.ip} → S→C 328 squareList328: count=${entries.length} (sendSeed=${conn.sendSeed})`);
+    }
   });
+  // 367 = square player-list ack (round Z, §13.17): bare reply emitted by
+  // sub_5F08BF after it consumes a 328 (refetches C→S 64 at L436882 too).
+  // Gate [20]: the sender lives in CSquareStage's dispatch table, which only
+  // runs at stage 20 — and our tracker is at 20 whenever a 328 went out.
+  dispatcher.register(367, "squareList367", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 367 squareList367: malformed (trailing ${reader.remaining} byte(s))`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 367 squareList367 (empty)`);
+  }, [20]);
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

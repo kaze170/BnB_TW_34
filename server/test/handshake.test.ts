@@ -89,6 +89,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     profile73: cfg.profile73,
     lobbyState: cfg.lobbyState,
     roomInvite: cfg.roomInvite,
+    squareEntry: cfg.squareEntry,
     peers,
     rooms,
     notifier,
@@ -3670,6 +3671,175 @@ describe("round Y: square entry (§13.16)", () => {
       // still stage 11 (login flow entered the lobby? no POST_LOGIN → stage 1)
       expect(lines.some((l) => l.includes("client stage 1, expected 12/18"))).toBe(true);
       expect(lines.some((l) => l.includes("squareArrival368 (empty)"))).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round Z: square player list (§13.17)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  async function drain(client: ClientSim, n = 4): Promise<Array<{ id: number; reader: PayloadReader }>> {
+    const out: Array<{ id: number; reader: PayloadReader }> = [];
+    await Bun.sleep(50);
+    while (client.hasQueuedPacket() && out.length < n) out.push(await client.nextPacket());
+    return out;
+  }
+
+  /** Walk one S→C 328 square row exactly as sub_5EF80B reads it (§13.17). */
+  function readSquareRow(r: PayloadReader): { idx: number; sid: number; name: string } {
+    const idx = r.u16(); // sub_5F08A0
+    const sid = r.u32(); // v5 → CUser+32
+    const name = r.str(); // UserSimpleInfo (sub_4C42FB)
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    expect(r.u32()).toBe(sid); // +80 carries the same session id
+    r.u32();
+    r.u32();
+    r.u32();
+    r.u8();
+    expect(r.u32()).toBe(sid); // +260 (config(30) str absent)
+    r.u16();
+    r.u16();
+    r.u16();
+    // config(13) [str, u32] absent
+    r.u8(); // v46
+    r.u8(); // v43
+    r.u16(); // grid x
+    r.u16(); // grid y
+    r.u8(); // facing
+    expect(r.u16()).toBe(0); // v11 = 0 → no u32
+    // CSlotAccessoryPacket (sub_43801F) — all counts zero
+    expect(r.u16()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u8()).toBe(0);
+    r.u8();
+    r.u8();
+    expect(r.u32()).toBe(0);
+    expect(r.u8()).toBe(0);
+    // config(1) [u8, str] absent
+    return { idx, sid, name };
+  }
+
+  test("SQUARE_ENTRY=id100 flow: 368 arrival → byte-exact S→C 328 → C→S 367 ack", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      const entry = await drain(client);
+      expect(entry.map((p) => p.id)).toEqual([100]);
+      client.sendPacket(368);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+
+      const list = await client.nextPacket();
+      expect(list.id).toBe(328);
+      expect(list.reader.u16()).toBe(1); // count — stage-20 occupants (self)
+      const row = readSquareRow(list.reader);
+      expect(row.idx).toBe(0);
+      expect(row.sid).toBeGreaterThan(0);
+      expect(row.name).toMatch(/^Player\d+$/);
+      expect(list.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("→ S→C 328 squareList328: count=1"))).toBe(true);
+
+      // The client's evidenced reply (sub_5F08BF → bare 367, gate [20]).
+      client.sendPacket(367);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 367 squareList367 (empty)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("second arrival lists both stage-20 occupants; no join broadcast to the first", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client: a } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    let b: ClientSim | null = null;
+    try {
+      await drain(a);
+      a.sendPacket(368);
+      await Bun.sleep(100);
+      const first = await a.nextPacket();
+      expect(first.id).toBe(328);
+      expect(first.reader.u16()).toBe(1);
+      readSquareRow(first.reader);
+      expect(first.reader.remaining).toBe(0);
+
+      // B enters the square the same way — its list must contain both.
+      const second = await login([0, 0, 0, 0], { squareEntry: "id100" }, log, harness);
+      b = second.client;
+      await drain(b);
+      b.sendPacket(368);
+      await Bun.sleep(100);
+      const listB = await b.nextPacket();
+      expect(listB.id).toBe(328);
+      expect(listB.reader.u16()).toBe(2);
+      const rowA = readSquareRow(listB.reader);
+      const rowB = readSquareRow(listB.reader);
+      expect(listB.reader.remaining).toBe(0);
+      expect(rowA.idx).toBe(0);
+      expect(rowB.idx).toBe(1);
+      expect(rowA.sid).not.toBe(rowB.sid);
+
+      // Join-broadcast to A is capture-needed — A hears nothing (§13.17).
+      const heard = await Promise.race([
+        a.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(heard).toBe("silent");
+      expect(lines.filter((l) => l.includes("squareList328")).length).toBe(2);
+    } finally {
+      a.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_ENTRY=none: 368 still absorbed, no 328, 367 still accepted", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(368);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+      const list = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(list).toBe("silent"); // knob off → no list push
+      client.sendPacket(367);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 367 squareList367 (empty)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("C→S 367 gate [20]: dropped outside the square with the expected-stage warn", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // login flow leaves the tracker at stage 1 (round Y established this).
+      client.sendPacket(367);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 367 ignored: client stage 1, expected 20"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareList367 (empty)"))).toBe(false);
     } finally {
       client.close();
       harness.stop();

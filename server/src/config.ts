@@ -123,12 +123,14 @@
  *                                 channel2_???.ssd checksum — 0 on a fresh install)
  *                        id10   → push S→C 10 [u8 1, stream] right after id4 — ungated,
  *                                 same stream body as 79 minus the echo
- *   SQUARE_ENTRY        none | id100                    (default none — PROTOCOL.md §13.16)
- *                        none   → no square entry push
+ *   SQUARE_ENTRY        none | id100                    (default none — PROTOCOL.md §13.16/§13.17)
+ *                        none   → no square entry push (368/367 still absorbed)
  *                        id100  → after POST_LOGIN, push S→C 100 [u16 20] (stage
  *                                 directive): the client builds CSquareStage and
  *                                 answers C→S 368 [empty] (absorbed as
- *                                 squareArrival368, tracker → stage 20)
+ *                                 squareArrival368, tracker → stage 20); the
+ *                                 arrival then pulls S→C 328 square player list
+ *                                 (stage-20 occupants) and C→S 367 acks it
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)

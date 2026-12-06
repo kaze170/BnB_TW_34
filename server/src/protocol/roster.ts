@@ -10,6 +10,14 @@
  *                        ReceiveInvite; accept validates u16 < slotCount,
  *                        joinable triple, slot.sessionId == u32, then joins
  *                        with the invite password (dialog-path 76).
+ *   S→C 328 square list  round Z (§13.17): [u16 count, count × squareRow]
+ *                        squareRow = u16 idx, u32 sessionId, UserSimpleInfo,
+ *                        [config(13): str, u32], u8, u8, u16, u16, u8,
+ *                        u16 (≠0 → u32), accessory(u16, u8, u8, u8, u8, u32,
+ *                        u8 — all counts 0), [config(1): u8, (str)] —
+ *                        sub_5F08BF (count) → sub_5F08A0 (idx) → sub_5EF80B
+ *                        → sub_4C42FB (UserSimpleInfo) + sub_43801F (accessory);
+ *                        client answers C→S 367 [empty] (§13.17).
  *   S→C 78 field map     [u32 count, count×(u32 key, str value)] — sub_649EB8
  *                        clears the dword_8D1790 map first, then inserts each
  *                        pair; the client answers C→S 9 [u32] (first push,
@@ -68,6 +76,33 @@ export function writeId72(w: PayloadWriter, header: number, entries: readonly Ro
   w.u16(header);
   w.u8(entries.length);
   for (const entry of entries) writeUserSimpleInfo(w, entry);
+}
+
+/** S→C 328 — square player list (round Z, §13.17). Stage-20 occupants. */
+export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[]): void {
+  w.u16(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    w.u16(i); // idx — square slot (sub_5F08A0 → sub_50D35D slot lookup)
+    w.u32(entry.sessionId); // v5 → CUser+32 (sub_4C42FB stores it)
+    writeUserSimpleInfo(w, entry);
+    // config(13) [str, u32] omitted — absent key → 0 (same caveat as config(30))
+    w.u8(0); // v46 — 6-bit mask
+    w.u8(0); // v43 — 5-bit mask
+    w.u16(0); // v40 — square grid x (÷40 → cell)
+    w.u16(0); // v41 — square grid y
+    w.u8(0); // Block — facing bits
+    w.u16(0); // v11 = 0 → no trailing u32 (v45)
+    // CSlotAccessoryPacket (sub_43801F): prelude + three zero-count lists
+    w.u16(0); // discarded prelude
+    w.u8(0); // n1 = 0 → no (u8, u16) pairs
+    w.u8(0); // n2 = 0 → no (u32 × 3) triples
+    w.u8(0);
+    w.u8(0);
+    w.u32(0);
+    w.u8(0); // n3 = 0 → no (u32 × 3) triples
+    // config(1) off — u8 [str] omitted
+  }
 }
 
 /** S→C 24 — invite push to the target (§13.4, flag0 channels: no extra bytes). */

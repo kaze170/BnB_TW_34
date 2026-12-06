@@ -48,6 +48,7 @@ registerLobbyHandlers(dispatcher, {
   profile73: cfg.profile73,
   lobbyState: cfg.lobbyState,
   roomInvite: cfg.roomInvite,
+  squareEntry: cfg.squareEntry,
   peers,
   rooms,
   notifier,
