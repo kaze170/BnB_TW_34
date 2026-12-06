@@ -177,6 +177,10 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
    setters; all located sid sources are server-provided — S→C 90 vt+52 /
    24-accept / room slot / chat pushes — so the uniform sessionId fill
    sidesteps the gap; PROTOCOL §13.13 "Client-side semantics").
-   Post-R addendum: S→C 328 (square player list, UserSimpleInfo +
-   config13/config1 tails) → C→S 64 refetch + bare C→S 367 reply — square
-   content, stage 20 unreachable for the reference server.
+   Post-R addendum RESOLVED (rounds Y/Z, PROTOCOL.md §13.16/§13.17): S→C 328
+   (square player list, UserSimpleInfo + config13/config1 tails) now ships
+   behind SQUARE_ENTRY=id100 on the C→S 368 arrival; C→S 367 is absorbed
+   gate [20] and stage 20 IS reachable (C→S 368 + SQUARE_ENTRY; client-side
+   reactions = C→S 64 refetch + bare C→S 367). Still open: join-broadcast to
+   existing square occupants (capture-needed, asserted silent), square
+   objects/positions, and the 366/373–380/382 family.
