@@ -176,7 +176,14 @@ export class Connection {
     const from = this.clientStage;
     this.clientStage = stage;
     this.log.info(`${this.ip} client stage ${from} → ${stage} (${reason})`);
+    this.onStageChange?.(from, stage);
   }
+
+  /**
+   * Stage-transition observer (round S) — set by the server accept loop from
+   * `ServerCtx.onStageChange`; drives the LOBBY_ROSTER=push 316 refresh.
+   */
+  onStageChange?: (from: number, to: number) => void;
 
   /** Send a masked S→C packet (id + writer body) as a d3 frame; advances sendSeed. */
   sendPacket(id: number, body?: (w: PayloadWriter) => void): void {

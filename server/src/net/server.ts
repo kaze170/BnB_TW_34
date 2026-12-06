@@ -27,6 +27,17 @@ export interface ServerCtx {
    * count otherwise). Called after the leaver is removed from `peers`.
    */
   onVacated?: (room: Room, deleted: boolean) => void;
+  /**
+   * Client-stage transition hook (round S — LOBBY_ROSTER=push): fired from
+   * `Connection.setClientStage` for every tracked transition.
+   */
+  onStageChange?: (conn: Connection, from: number, to: number) => void;
+  /**
+   * Disconnect hook (round S — LOBBY_ROSTER=push): fired from `drop` AFTER
+   * the connection left `peers`, so a stage-11 departure push sees the
+   * remaining roster only.
+   */
+  onDisconnected?: (conn: Connection) => void;
 }
 
 export function startServer(
@@ -46,6 +57,7 @@ export function startServer(
     // or id89 clear when the room empties).
     const vacated = ctx.rooms?.vacate(conn);
     if (vacated && ctx.onVacated) ctx.onVacated(vacated.room, vacated.deleted);
+    ctx.onDisconnected?.(conn);
   };
 
   const server = Bun.listen({
@@ -59,6 +71,9 @@ export function startServer(
           }
         });
         (socket as unknown as { __conn?: Connection }).__conn = conn;
+        if (ctx.onStageChange) {
+          conn.onStageChange = (from, to) => ctx.onStageChange!(conn, from, to);
+        }
         ctx.peers?.add(conn);
         active += 1;
         log.debug(`${conn.ip} accepted (active=${active})`);

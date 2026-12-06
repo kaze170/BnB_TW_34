@@ -75,11 +75,29 @@
  *                                  names are game-logic layer, unmapped); invalid →
  *                                 86 [u8 0] NotValidRoomInfo
  *                        fail   → always 86 [u8 0]
- *   LOBBY_ROSTER        none | page                       (default none — PROTOCOL.md §13.13)
+ *   LOBBY_ROSTER        none | page | push                (default none — PROTOCOL.md §13.13)
  *                        none   → C→S 64 (page fetch) is only logged
  *                        page   → answer S→C 72 [u16 header, u8 count, count×UserSimpleInfo]
  *                                 (stage-11 peers, capacity 11, minted Player{n} names;
  *                                  byte-exact under client config(30)=off)
+ *                        push   → everything `page` does, plus a bare S→C 316 [u16 0] to
+ *                                 every stage-11 peer EXCEPT the transitioning connection
+ *                                 whenever the stage-11 set changes (arrival / departure /
+ *                                 disconnect). 316 is the client's own "refetch" command
+ *                                 (sub_59A573 → C→S 64) → the page stays live.
+ *   PROFILE_73          none | auto                        (default none — PROTOCOL.md §13.3)
+ *                        none   → C→S 66 (name/session click) is only logged
+ *                        auto   → answer with S→C 73 PUserInfoResult: target == this
+ *                                 connection's playerName → present=1, a7=1 (MyPage
+ *                                 dialog), a8 = session slot (peers insertion order);
+ *                                 target == any connected playerName → present=1, a7=0
+ *                                 (UserPage dialog, no a8 byte); unknown target →
+ *                                 [u32 0] present=0 → the client's evidenced
+ *                                 NotRegisteredId box (sub_4DDDCB). Body omits the
+ *                                 config(4)/config(8)/config(30) blocks (absent-key → 0)
+ *                                 — byte-exact under the client's default config(30)=off.
+ *                                 The MyPage/UserPage button commands C→S 293/68/296
+ *                                 stay unregistered (debug-logged) — PROTOCOL.md §13.3.
  *   ROOM_INVITE         none | relay                      (default none — PROTOCOL.md §13.4/§13.13)
  *                        none   → C→S 21 (invite request) is only absorbed + logged
  *                        relay  → route by minted playerName → S→C 24 to the target with
@@ -121,12 +139,23 @@ export type RoomDetailMode = "none" | "success" | "fail";
  * page fetch (`sub_4C4798` — fired by the lobby entry sequence) is answered
  * with S→C 72 `[u16 header, u8 count, count×UserSimpleInfo]` (name-bearing
  * entries for the connections currently in stage 11). `none` (default) keeps
- * today's log-only behavior; `page` enables the push. Entry layout is
- * byte-exact under the client's default config(30)=off (absent config key);
- * a config(30)-on client parses the extra str and shows garbage — no capture
- * settles the TW default.
+ * today's log-only behavior; `page` enables the push; `push` (round S) adds
+ * the live-refresh signal — a bare S→C 316 to the OTHER stage-11 peers on
+ * every stage-11 set change, which the client answers with C→S 64 (second
+ * pass, `sub_59A573`) → S→C 72. Entry layout is byte-exact under the
+ * client's default config(30)=off (absent config key); a config(30)-on
+ * client parses the extra str and shows garbage — no capture settles the
+ * TW default.
  */
-export type LobbyRosterMode = "none" | "page";
+export type LobbyRosterMode = "none" | "page" | "push";
+/**
+ * Profile answer (round S, PROTOCOL.md §13.3): C→S 66 → S→C 73.
+ * `none` (default) = absorb + log; `auto` = answer with the evidenced body
+ * (present=1 + a7 MyPage/UserPage discriminator; unknown target → present=0
+ * = the client's NotRegisteredId box). Ungated (§13.3: a profile can arrive
+ * wherever the client registered the handler).
+ */
+export type Profile73Mode = "none" | "auto";
 /**
  * C→S 21 invite → S→C 24 relay (round R, PROTOCOL.md §13.4/§13.13): `relay`
  * forwards the request to the connection whose server-minted `playerName`
@@ -155,6 +184,7 @@ export interface ServerConfig {
   roomQuickJoin: RoomQuickJoinMode;
   roomDetail: RoomDetailMode;
   lobbyRoster: LobbyRosterMode;
+  profile73: Profile73Mode;
   roomInvite: RoomInviteMode;
   id0TimeoutMs: number;
   advertisedHost: string;
@@ -220,8 +250,12 @@ export function loadConfig(): ServerConfig {
     throw new Error("ROOM_DETAIL must be none|success|fail");
   }
   const lobbyRoster = envStr("LOBBY_ROSTER", "none");
-  if (lobbyRoster !== "none" && lobbyRoster !== "page") {
-    throw new Error("LOBBY_ROSTER must be none|page");
+  if (lobbyRoster !== "none" && lobbyRoster !== "page" && lobbyRoster !== "push") {
+    throw new Error("LOBBY_ROSTER must be none|page|push");
+  }
+  const profile73 = envStr("PROFILE_73", "none");
+  if (profile73 !== "none" && profile73 !== "auto") {
+    throw new Error("PROFILE_73 must be none|auto");
   }
   const roomInvite = envStr("ROOM_INVITE", "none");
   if (roomInvite !== "none" && roomInvite !== "relay") {
@@ -250,6 +284,7 @@ export function loadConfig(): ServerConfig {
     roomQuickJoin: roomQuickJoin as RoomQuickJoinMode,
     roomDetail: roomDetail as RoomDetailMode,
     lobbyRoster: lobbyRoster as LobbyRosterMode,
+    profile73: profile73 as Profile73Mode,
     roomInvite: roomInvite as RoomInviteMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),

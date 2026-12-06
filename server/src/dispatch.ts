@@ -27,6 +27,7 @@
 import type {
   LobbyRosterMode,
   PostLobbyPush,
+  Profile73Mode,
   RoomCreateMode,
   RoomInviteMode,
   RoomJoinMode,
@@ -40,6 +41,7 @@ import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
 import { writeId24, writeId72 } from "./protocol/roster.ts";
+import { writeId73, writeId73Miss } from "./protocol/puserinfo73.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
 
@@ -105,6 +107,54 @@ export function createRoomNotifier(
       if (n > 0) {
         log.info(`slot clear id89 broadcast slot=${room.slot} sessionId=${room.sessionId} to ${n} lobby peer(s)`);
       }
+    },
+  };
+}
+
+/**
+ * Lobby roster live refresh (round S, §13.13 `LOBBY_ROSTER=push`): the
+ * client's own "refetch" command — a bare S→C 316 [u16 0] whose second
+ * pass (`sub_59A573` L368058, LABEL_33) issues C→S 64 → S→C 72 — sent to
+ * the OTHER stage-11 peers whenever the stage-11 set changes:
+ *
+ *   arrival   → to === 11 from ≠ 11 (entry sequence, POST_LOGIN push)
+ *   departure → from === 11 to ≠ 11 (C→S 12 / create-room / chat / exchange…)
+ *   drop      → disconnect while stage 11 (wired via ServerCtx.onDisconnected,
+ *               after the leaver left `peers`)
+ *
+ * 316 is only *acted on* while CMyPageDialog is up (dword_8D89E8 set by
+ * the a7==1 73 answer — §13.13); every other consumer behind that
+ * listener is id-gated and no-ops on a mismatched id, so a bare
+ * [u16 0] is safe for all of them. `page`/`none` → no-op.
+ */
+export interface RosterRefresher {
+  stageChanged(conn: Connection, from: number, to: number): void;
+  disconnected(conn: Connection): void;
+}
+
+export function createRosterRefresher(
+  mode: LobbyRosterMode,
+  peers: Set<Connection>,
+  log: { info(msg: string): void },
+): RosterRefresher {
+  const refresh = (except: Connection | null, reason: string): void => {
+    if (mode !== "push") return;
+    let n = 0;
+    for (const p of peers) {
+      if (p === except || p.clientStage !== 11 || p.isClosed) continue;
+      p.sendPacket(316, (w) => w.u16(0));
+      p.log.info(`${p.ip} → S→C 316 rosterRefresh (${reason})`);
+      n += 1;
+    }
+    if (n > 0) log.info(`roster refresh id316 to ${n} lobby peer(s): ${reason}`);
+  };
+  return {
+    stageChanged(conn, from, to) {
+      if (to === 11 && from !== 11) refresh(conn, `${conn.playerName} entered stage 11`);
+      else if (from === 11 && to !== 11) refresh(null, `${conn.playerName} left stage 11 → ${to}`);
+    },
+    disconnected(conn) {
+      if (conn.clientStage === 11) refresh(null, `${conn.playerName} disconnected`);
     },
   };
 }
@@ -227,9 +277,16 @@ export function registerLobbyHandlers(
     roomDetail: RoomDetailMode;
     /**
      * C→S 64 page fetch → S→C 72 roster fill (round R, §13.13) — `page`
-     * answers with the stage-11 peers; `none` = log only (default).
+     * answers with the stage-11 peers; `push` (round S) additionally arms
+     * the arrival/departure S→C 316 refresh (wired in index.ts);
+     * `none` = log only (default).
      */
     lobbyRoster: LobbyRosterMode;
+    /**
+     * C→S 66 name/session click → S→C 73 profile answer (round S, §13.3) —
+     * `auto` answers; `none` = absorb only (default).
+     */
+    profile73: Profile73Mode;
     /** C→S 21 invite → S→C 24 relay (round R, §13.4) — `none` = absorb only (default). */
     roomInvite: RoomInviteMode;
     /** All accepted connections — roster source (stage-11 peers) + invite targets. */
@@ -254,6 +311,7 @@ export function registerLobbyHandlers(
     roomQuickJoin,
     roomDetail,
     lobbyRoster,
+    profile73,
     roomInvite,
     peers,
     rooms,
@@ -282,7 +340,7 @@ export function registerLobbyHandlers(
     // insertion order, page = index..index+10 (group capacity 11); the
     // header echoes the requested absolute index (client stores it as
     // obj+1047 and derives the next fetch as header+rel).
-    if (lobbyRoster === "page" && conn.clientStage === 11) {
+    if (lobbyRoster !== "none" && conn.clientStage === 11) {
       const entries = [...peers]
         .filter((p) => p.clientStage === 11)
         .slice(index, index + 11)
@@ -787,8 +845,12 @@ export function registerLobbyHandlers(
   // click + index (CStage::sub_4DE34D/sub_4DE3F0, which also push C→S 305).
   // Profile answer semantically evidenced (round L, §13.3): S→C 73 drives
   // sub_4DDDCB → CUserPageDialog/CMyPageDialog/NotRegisteredId; the sender
-  // still sets no wait state, so 66 stays absorb-only — and the UserPage
+  // still sets no wait state, so the id stays ungated — and the UserPage
   // auto-answers with C→S 292 (registered below).
+  // Round S (§13.3): PROFILE_73=auto answers 66 with the full S→C 73 body
+  // (protocol/puserinfo73.ts, reader sub_4374A5): target == own playerName →
+  // a7=1 MyPage (+ a8 session slot), target == any connected playerName →
+  // a7=0 UserPage, unknown → [u32 0] = the client's NotRegisteredId box.
   dispatcher.register(66, "userQuery66", (conn, reader) => {
     try {
       const target = reader.str();
@@ -798,6 +860,22 @@ export function registerLobbyHandlers(
       conn.log.info(
         `${conn.ip} C→S 66 userQuery66: target="${target}" type=${type}` + (idx !== undefined ? ` idx=${idx}` : ""),
       );
+      if (profile73 === "auto") {
+        if (target === conn.playerName) {
+          // Session slot = insertion order among connected peers (TW solo
+          // evidence: dword_8D1934 registry index a8 = 0; multi-player slot
+          // population is unaudited — §13.3).
+          const a8 = Math.max(0, [...peers].findIndex((p) => p === conn));
+          conn.sendPacket(73, (w) => writeId73(w, { a7: 1, a8, key: target }));
+          conn.log.info(`${conn.ip} → S→C 73 profileAnswer: a7=1 (MyPage) a8=${a8}`);
+        } else if ([...peers].some((p) => p.playerName === target)) {
+          conn.sendPacket(73, (w) => writeId73(w, { a7: 0, a8: 0, key: target }));
+          conn.log.info(`${conn.ip} → S→C 73 profileAnswer: a7=0 (UserPage)`);
+        } else {
+          conn.sendPacket(73, writeId73Miss);
+          conn.log.info(`${conn.ip} → S→C 73 profileMiss: "${target}" unknown → present=0 (NotRegisteredId box)`);
+        }
+      }
     } catch (e) {
       if (e instanceof PayloadError) {
         conn.log.warn(`${conn.ip} C→S 66 userQuery66: malformed (${e.message})`);

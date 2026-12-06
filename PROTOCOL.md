@@ -550,7 +550,7 @@ No client-side wait pairs any entry packet with a reply; the lobby renders from 
 - the **73 ↔ 297 entry pairing is inferred** (packet name + enter timing), not proven by a client-side wait — but the **66 ↔ 73 profile pairing is semantically evidenced** (round L): the answer drives `sub_4DDDCB`'s UI (`present=0` → "NotRegisteredId" box, `a7=0` → `CUserPageDialog` + auto C→S 292, `a7=1` → `CMyPageDialog`); a real-server capture would still settle the entry-push question;
 - minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly. **Round-L caveat**: a real client renders `present=0` as its **"NotRegisteredId" message box** (§13.3), so `POST_LOBBY=id73` is a push-path test knob, not a UX-correct profile answer.
 
-Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above).
+Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above). The **profile-answer** knob is separate: `PROFILE_73=none|auto` (round S, §13.3) answers the click-query `C→S 66` with the full body — that is the path that actually opens a dialog.
 
 ### 13.3 S→C 73 `PUserInfoResult` read layout (`sub_4374A5`, L55956)
 
@@ -595,6 +595,16 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 
 **Flow (round L)**: `C→S 66` (click-query) → S→C `73` → `sub_4DDDCB` opens `CUserPageDialog` (`a7=0`), whose fill `sub_598DF5` (L366991) **unconditionally sends `C→S 292 [str = a11]`** — no click, no wait — which the reference server absorbs (§13.4). MyPage/UserPage buttons additionally build `C→S 293/68/296 [str]` (`sub_58D1EB` L357905) and the shop stage sends `291` (`sub_585EFA` L352422) — **not absorbed** (unreachable without a profile/shop push). The 66 sender sets no pending state, so the pairing stays semantic, not timed.
 
+**Server answer policy (round S, knob `PROFILE_73=auto`, default `none`)** — answers the click-query with the full body above (builder `server/src/protocol/puserinfo73.ts`, byte-exact walk-tested against this layout):
+
+- `target ==` the querying connection's minted `playerName` → `present=1, a7=1` (MyPage — arms the `dword_8D89E8` listener, §13.13) + `a8` = the connection's session slot (peers insertion order; **TW solo evidence = 0** — the multi-player slot population of `dword_8D1810` is unaudited);
+- `target ==` any connected `playerName` → `present=1, a7=0` (UserPage → auto `C→S 292`, absorbed) with **no `a8` byte** (parse-gated on `a7==1`);
+- unknown target → `present=0` = the client's evidenced **NotRegisteredId box** (the real miss semantics);
+- every other numeric field `0`, every other `str` `""`, `a122=0` (no stats block), and the `config(4)/config(8)/config(30)` blocks are omitted — byte-exact under the client's default absent-key config (a config-on client desyncs the tail; no capture settles the TW defaults);
+- ungated (like 66 itself): the game table dispatches 73 for **any** stage (§12.2), so the answer may land wherever the click happened.
+
+`PROFILE_73=none` keeps the round-I absorb (parse + log only).
+
 ### 13.4 Other lobby-stage C→S triggers (after entry)
 
 | id | payload | trigger | site |
@@ -603,7 +613,7 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 | **73** `[u8 count, count×u8]` | **state sync** (round I): `sub_4DBD68()` (L195318) pushes the per-room 3-bit local states (`sub_676E91` = value & 7) before stage changes — lobby entry `sub_630792` (then 389), lobby leave `sub_4E325D` and room leave `sub_4CE82E` (each then **12**), shop enter `sub_584313`, exit-confirm (L112652/L112732); skipped while the session list is empty. A second builder `sub_59601C` (L364650) re-pushes the array after `sub_676B16` mutates one entry. **Correction**: an earlier revision of this section attributed 389 to `sub_4DBD68()` — the function sends **73**. S→C 73 is the unrelated POST_LOBBY `PUserInfoResult` (§13.2, opposite-direction id reuse like 67). Absorb-only, no evidenced response | L195318, L364650 |
 | **12** (empty) | leave → **server select (stage 10)**: stage **VT+296** = `sub_4E325D` (L201954) runs `sub_4DBD68()` (→**73**), sends 12, sets `CMainWnd+256 = 1`, `sub_62F96A(mgr, 10)`; the room-leave path `sub_4CE82E` (L183756) does confirm → 73 + 12 → stage 10 (L183934); a third sender `sub_5EA1E7` (L431773) fires 12 after a **MoveToChannel** confirm with **no** 73 pair | L201959–65, L183934, L431890 |
 | **389** `[u32]` | lobby entry: **only sender** `sub_630792` (the S→C 381 handler) — sets stage 11 locally, runs `sub_4DBD68()` (→73 when the list is non-empty), then sends 389 `[u32 = sub_662547(list, 0)]`; the server tracker is still at 1 → gate `[1]` | L496907 |
-| **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). Profile answer **semantically evidenced** (round L, §13.3): S→C 73 drives `CUserPageDialog`/`CMyPageDialog`/NotRegisteredId, and the UserPage auto-sends C→S 292; the 66 sender sets no wait state → stays absorb-only (parse + log, no push). Its sibling **C→S 305 `[empty]`** (`sub_4DE3F0` L197557 — sent right before the type-1 66 when stage ≠ 14; config `dword_8D1AD0+428` gates both) is absorbed as `sessionClick305` (round N) | L136098, L197512, L197557 |
+| **66** `[str, u8 type(, u8 idx)]` | **click-query** (round I): nine senders — type 0 = user click (room-detail seat `CRoomDetailInfoDialog::sub_49473C` L136098, game-id list `CGameIdListDlg::sub_46F6DF` L107346, couple-propose button L512523, list dialogs L385624/L393412/393426), type 1 = session click + index (`CStage::sub_4DE34D` L197512 / `sub_4DE3F0` L197564 — the latter also pushes C→S 305 first). Profile answer **semantically evidenced** (round L, §13.3): S→C 73 drives `CUserPageDialog`/`CMyPageDialog`/NotRegisteredId, and the UserPage auto-sends C→S 292; the 66 sender sets no wait state → **absorb-only by default**, and **round S** adds the knob `PROFILE_73=auto` which answers with the full §13.3 body (self → `a7=1` MyPage, connected other → `a7=0` UserPage, unknown → `present=0` NotRegisteredId miss). Its sibling **C→S 305 `[empty]`** (`sub_4DE3F0` L197557 — sent right before the type-1 66 when stage ≠ 14; config `dword_8D1AD0+428` gates both) is absorbed as `sessionClick305` (round N) | L136098, L197512, L197557 |
 | **80** `[u8 count, count×u8]` | `CNormalLobbyStrategy::sub_4F2D3A` (L214396) — same array as 73 but with `sub_4E865F`'s 12-substitution (record non-empty ∧ `sub_62132B()==128`); strategy vtable → lobby only → gate `[11]` | L214411 |
 | **292** `[str]` | **profile-visit auto-send** (round L): `CUserPageDialog` fill `sub_598DF5` (L366991) sends the viewed user's `a11` string unconditionally right after opening — no click, no wait. Absorb-only, ungated (the page can open wherever id73 arrives). Related **non-absorbed** profile/shop sends: `293/68/296 [str]` (`sub_58D1EB` L357905, MyPage buttons) and `291 [u32, u32 count, count×3×u32]` (`sub_585EFA` L352422, `CShopStageNew`) | L366991, L357905, L352422 |
 | **21** `[u16, u32, str, (u8)]` | **invite request** (round P): four senders — `CPrepareStage` L227619 / `CChattingStage` L190855 / `CExchangeStage` L403772 write the `mgr1814` selection triple (`sub_62BE5E` u16, `sub_62A5A9` sessionId, selected name) and the chat/exchange ones append a **u8 kind** (1 / 0 — parse by `remaining`); `CNMPopupDlg`'s **InviteToRoom / InviteToChat** menu item (`sub_6747FF` case, L558625) writes the 3-field shape. `CantInviteSelf` guards self-targeting. Server action = relay **S→C 24** — **absorbed as `inviteRequest21`** (gate `[11,12,16,17,18]`), and **round R implements the relay** behind `ROOM_INVITE=relay`: route by the minted `playerName`, inviter's room from `RoomRegistry.findByMember` (§13.13) | L190855, L227619, L403772, L558625 |
@@ -618,7 +628,7 @@ Lobby tick VT+156 = `sub_4E3780` (39 lines) sends nothing. Full C→S sender cen
 
 ### 13.6 Server wiring
 
-`server/` registers the entry sequence as logged handlers — **314** `lobbyInit`, **64**/**79** `lobbyPage*` (log the `u16`; round R:64 also answers **S→C 72** when `LOBBY_ROSTER=page`, §13.13), **299** `lobbyFlag299`, **297** `lobbyHello297` (triggers `POST_LOBBY=id73` → push `id73 [u32 0]`), plus log-only **264**/**304**/**11**/**388**/**12** — behind `POST_LOBBY=none|id73` (default `none`). The invite pair **21**/**24** is wired behind `ROOM_INVITE=none|relay` (round R, §13.13). See [`server/README.md`](server/README.md).
+`server/` registers the entry sequence as logged handlers — **314** `lobbyInit`, **64**/**79** `lobbyPage*` (log the `u16`; round R:64 also answers **S→C 72** when `LOBBY_ROSTER=page`, round S: also under `push` + the bare **S→C 316** refresh on stage-11 set changes, §13.13), **299** `lobbyFlag299`, **297** `lobbyHello297` (triggers `POST_LOBBY=id73` → push `id73 [u32 0]`), **66** `userQuery66` (round S: `PROFILE_73=auto` answers with the full §13.3 body), plus log-only **264**/**304**/**11**/**388**/**12** — behind `POST_LOBBY=none|id73` (default `none`). The invite pair **21**/**24** is wired behind `ROOM_INVITE=none|relay` (round R, §13.13). See [`server/README.md`](server/README.md).
 
 ### 13.7 Lobby-stage S→C catalog (`sub_4EC5C2`, L209304)
 
@@ -943,6 +953,20 @@ evidenced ack to the inviter either. Round P's "relay open until roster"
 item closes here; the 24 accept path (dialog76 with the invite password)
 already parses via `join76.ts` (§13.8).
 
+**Profile answer + roster refresh (round S)**: `PROFILE_73=none|auto`
+(default `none`) answers `C→S 66` with the full §13.3 body — self →
+`a7=1` MyPage (arms the `dword_8D89E8` 316 listener), connected other →
+`a7=0` UserPage (auto C→S 292, absorbed), unknown → `present=0`
+NotRegisteredId miss; config(4/8/30) blocks omitted (absent-key default).
+`LOBBY_ROSTER` gains **`push`** (= `page` + live refresh): a bare
+`S→C 316 [u16 0]` to the other stage-11 peers on every stage-11 set
+change — entry (`setClientStage → 11`), departure (`11 → …`), or
+disconnect while stage 11 (after the leaver left `peers`). The client
+answers 316 with `C→S 64` → `S→C 72`, so an open roster page (or an
+armed MyPage) stays live. `POST_LOBBY=id73 [u32 0]` keeps its
+NotRegisteredId caveat — it does not arm the listener; the 66 self-query
+does.
+
 **Client-side semantics (post-R tracing)**:
 
 - **Session list ≠ roster.** `dword_8D1810` (element stride 72 B, name at
@@ -991,7 +1015,16 @@ already parses via `join76.ts` (§13.8).
     when S→C 73 parses `present ≠ 0 ∧ a7 == 1`. **The reference server's
     `POST_LOBBY=id73` body `[u32 0]` hits the present=0 early-return →
     no MyPage → a 316 push today would be a no-op.** A full MyPage-73
-    body (§13.3) is the prerequisite for server-pushed roster refresh.
+    body (§13.3) is the prerequisite for server-pushed roster refresh —
+    **round S delivers it**: `PROFILE_73=auto` answers `C→S 66` with the
+    full body (self-query → `a7=1` → listener armed), and
+    `LOBBY_ROSTER=push` (round S) pushes the refresh itself: a bare
+    `S→C 316 [u16 0]` to the **other** stage-11 peers whenever the
+    stage-11 set changes — entry (`setClientStage → 11`), departure
+    (`11 → …`, e.g. `C→S 12` / create-room / chat), or disconnect while
+    stage 11 (`ServerCtx.onDisconnected`, after the leaver left `peers`).
+    `push ⊃ page` (the `C→S 64` fetch keeps its `S→C 72` answer), and
+    `page`/`none` send no 316 at all.
   - **S→C 328 (square player list) → C→S 64 + bare reply C→S 367.**
     `sub_5F08BF` (CSquareStage table): gated `this+17244 ≠ 0`; reads
     `u16 count` × { `u16 idx`, **UserSimpleInfo via `sub_4C42FB`**, then

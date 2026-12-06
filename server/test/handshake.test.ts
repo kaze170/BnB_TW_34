@@ -9,6 +9,7 @@ import { loadConfig, type ServerConfig } from "../src/config.ts";
 import { Store } from "../src/db.ts";
 import {
   createRoomNotifier,
+  createRosterRefresher,
   Dispatcher,
   registerLobbyHandlers,
   registerPostLoginHandlers,
@@ -42,6 +43,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomQuickJoin: "none",
     roomDetail: "none",
     lobbyRoster: "none",
+    profile73: "none",
     roomInvite: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
@@ -67,6 +69,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const rooms = new RoomRegistry();
   const peers = new Set<Connection>();
   const notifier = createRoomNotifier(cfg.roomList, peers, log);
+  const refresher = createRosterRefresher(cfg.lobbyRoster, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
   registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
   registerLobbyHandlers(dispatcher, {
@@ -79,6 +82,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     roomQuickJoin: cfg.roomQuickJoin,
     roomDetail: cfg.roomDetail,
     lobbyRoster: cfg.lobbyRoster,
+    profile73: cfg.profile73,
     roomInvite: cfg.roomInvite,
     peers,
     rooms,
@@ -91,6 +95,8 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
       if (deleted) notifier.deleted(room);
       else notifier.membersChanged(room);
     },
+    onStageChange: (conn, from, to) => refresher.stageChanged(conn, from, to),
+    onDisconnected: (conn) => refresher.disconnected(conn),
   });
   cfg.port = running.port; // advertised port for SERVER_LIST=self
   return {
@@ -2931,6 +2937,295 @@ describe("lobby roster + invite relay (round R, §13.13)", () => {
         ]);
         expect(back).toBe("silent");
       }
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round S: profile answer + roster refresh push (§13.3/§13.13)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Client entry sequence (314 → 64 → 297 → 11); roster modes answer 64 with S→C 72. */
+  async function enter(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+    existing?: ReturnType<typeof startHarness>,
+  ): Promise<{ harness: ReturnType<typeof startHarness>; client: ClientSim }> {
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", ...overrides }, log, existing);
+    expect((await client.nextPacket()).id).toBe(13);
+    client.sendPacket(314);
+    client.sendPacket(64, (w) => w.u16(0));
+    client.sendPacket(297);
+    client.sendPacket(11, (w) => w.u8(0));
+    return { harness, client };
+  }
+
+  /**
+   * Strict S→C 73 walk (reader sub_4374A5 order, default-config form:
+   * config(4)/config(8)/config(30) blocks absent, a122=0 → no stats block).
+   * Every unnamed field must be 0/"" — byte-exact against protocol/puserinfo73.ts.
+   */
+  function read73(r: PayloadReader): { a7: number; a8?: number; a17: string; a11: string } {
+    expect(r.u32()).toBe(1); // present ≠ 0
+    const a7 = r.u32();
+    const a8 = a7 === 1 ? r.u8() : undefined;
+    const a17 = r.str(); // a17 MyPage nickname
+    expect(r.u8()).toBe(0); // a35 gender
+    expect(r.str()).toBe(""); // a109
+    expect(r.str()).toBe(""); // a103 status
+    expect(r.u8()).toBe(0); // a102
+    for (let i = 0; i < 6; i++) expect(r.u32()).toBe(0); // a36,a37,a38,a41,a42,a43
+    expect(r.u8()).toBe(0); // byte@345
+    expect(r.u32()).toBe(0); // a87
+    expect(r.str()).toBe(""); // a88
+    expect(r.u16()).toBe(0); // a94
+    expect(r.str()).toBe(""); // a95
+    expect(r.u32()).toBe(0); // a101
+    expect(r.u32()).toBe(0); // a46
+    expect(r.u8()).toBe(0); // a47
+    for (let i = 0; i < 7; i++) expect(r.u32()).toBe(0); // a48..a54
+    for (let i = 0; i < 2; i++) expect(r.u32()).toBe(0); // a39,a40
+    expect(r.str()).toBe(""); // a115
+    expect(r.u16()).toBe(0); // a121
+    const a11 = r.str(); // a11 id/name key (292 payload)
+    expect(r.str()).toBe(""); // a23
+    expect(r.str()).toBe(""); // a29
+    for (let i = 0; i < 4; i++) expect(r.u32()).toBe(0); // a44,a45,a84,a85
+    expect(r.u8()).toBe(0); // a86
+    expect(r.u32()).toBe(0); // a122 → stats block absent
+    expect(r.u32()).toBe(0); // a10
+    expect(r.u32()).toBe(0); // a127
+    expect(r.u8()).toBe(0); // a128
+    expect(r.str()).toBe(""); // a129
+    expect(r.u32()).toBe(0); // a135
+    expect(r.str()).toBe(""); // a136
+    expect(r.str()).toBe(""); // a142
+    expect(r.remaining).toBe(0);
+    return { a7, a8, a17, a11 };
+  }
+
+  /** Skip one UserSimpleInfo row (sub_4C4D20 order) and return its name. */
+  function skipEntry(r: PayloadReader): string {
+    const name = r.str();
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    r.u32(); // +80
+    r.u32(); // +188
+    r.u32(); // +232
+    r.u32(); // +236
+    r.u8();
+    r.u32(); // +260
+    r.u16();
+    r.u16();
+    r.u16();
+    return name;
+  }
+
+  test("PROFILE_73=auto answers C→S 66 with the full S→C 73 body (self a7=1, other a7=0, unknown present=0)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page", profile73: "auto" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72);
+      ra.reader.u16();
+      expect(ra.reader.u8()).toBe(1);
+      const nameA = ra.reader.str();
+      expect(nameA).toMatch(/^Player\d+$/);
+
+      // Self query — roster-row shape (type 1 + idx) → MyPage body, a8 = slot 0 (solo).
+      a.sendPacket(66, (w) => {
+        w.str(nameA);
+        w.u8(1);
+        w.u8(0);
+      });
+      const self = await a.nextPacket();
+      expect(self.id).toBe(73);
+      const f1 = read73(self.reader);
+      expect(f1.a7).toBe(1);
+      expect(f1.a8).toBe(0);
+      expect(f1.a17).toBe(nameA);
+      expect(f1.a11).toBe(nameA);
+
+      // B enters → learn its minted name from the page (72 still answers under PROFILE_73).
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(72);
+      rb.reader.u16();
+      expect(rb.reader.u8()).toBe(2);
+      expect(skipEntry(rb.reader)).toBe(nameA); // insertion order: A then B
+      const nameB = skipEntry(rb.reader);
+      expect(rb.reader.remaining).toBe(0);
+      expect(nameB).toMatch(/^Player\d+$/);
+
+      // Other-player query — room-seat shape (type 0) → UserPage body, a8 byte absent.
+      a.sendPacket(66, (w) => {
+        w.str(nameB);
+        w.u8(0);
+      });
+      const other = await a.nextPacket();
+      expect(other.id).toBe(73);
+      const f2 = read73(other.reader);
+      expect(f2.a7).toBe(0);
+      expect(f2.a8).toBeUndefined();
+      expect(f2.a17).toBe(nameB);
+      expect(f2.a11).toBe(nameB);
+
+      // Unknown target → present=0 = the client's NotRegisteredId box (§13.3).
+      a.sendPacket(66, (w) => {
+        w.str("Ghost");
+        w.u8(0);
+      });
+      const miss = await a.nextPacket();
+      expect(miss.id).toBe(73);
+      expect(miss.reader.u32()).toBe(0);
+      expect(miss.reader.remaining).toBe(0);
+
+      expect(lines.some((l) => l.includes("S→C 73 profileAnswer: a7=1 (MyPage) a8=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("S→C 73 profileAnswer: a7=0 (UserPage)"))).toBe(true);
+      expect(lines.some((l) => l.includes('S→C 73 profileMiss: "Ghost" unknown'))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("PROFILE_73=none keeps C→S 66 absorb-only (no S→C 73)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enter({}, log);
+    try {
+      client.sendPacket(66, (w) => {
+        w.str("Whatever");
+        w.u8(0);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes('C→S 66 userQuery66: target="Whatever" type=0'))).toBe(true);
+      expect(lines.some((l) => l.includes("S→C 73"))).toBe(false);
+      const silent = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(120).then(() => "silent"),
+      ]);
+      expect(silent).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("LOBBY_ROSTER=push: bare S→C 316 on arrival / departure / disconnect (72 page still answers)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "push" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    let c: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72); // push ⊃ page: the fetch is still answered
+      ra.reader.u16();
+      expect(ra.reader.u8()).toBe(1);
+      await Bun.sleep(80);
+      expect(a.hasQueuedPacket()).toBe(false); // own arrival never refreshes self
+
+      // Arrival: B enters stage 11 → A gets the bare refetch command.
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(72);
+      const refresh1 = await a.nextPacket();
+      expect(refresh1.id).toBe(316);
+      expect(refresh1.reader.u16()).toBe(0);
+      expect(refresh1.reader.remaining).toBe(0);
+
+      // Departure: B leaves the lobby (C→S 12 → stage 10) → A refreshes again.
+      b.sendPacket(12);
+      const refresh2 = await a.nextPacket();
+      expect(refresh2.id).toBe(316);
+      expect(refresh2.reader.u16()).toBe(0);
+      expect(refresh2.reader.remaining).toBe(0);
+
+      // B disconnects at stage 10 → no push (not a stage-11 member anymore).
+      b.close();
+      b = null;
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false);
+
+      // Arrival: C enters → A refreshes (page lists A only — B is gone).
+      const third = await enter({}, log, harness);
+      c = third.client;
+      const refresh3 = await a.nextPacket();
+      expect(refresh3.id).toBe(316);
+      const rc = await c.nextPacket();
+      expect(rc.id).toBe(72);
+      rc.reader.u16();
+      expect(rc.reader.u8()).toBe(2); // A + C (self included; B is gone)
+      skipEntry(rc.reader);
+      const nameC = skipEntry(rc.reader);
+      expect(rc.reader.remaining).toBe(0);
+      expect(nameC).toMatch(/^Player\d+$/);
+
+      // Disconnect: C hangs up while stage 11 → A refreshes.
+      c.close();
+      c = null;
+      const refresh4 = await a.nextPacket();
+      expect(refresh4.id).toBe(316);
+      expect(refresh4.reader.u16()).toBe(0);
+      expect(refresh4.reader.remaining).toBe(0);
+
+      expect(lines.some((l) => l.includes("roster refresh id316"))).toBe(true);
+      expect(lines.some((l) => l.includes("entered stage 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("left stage 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("disconnected"))).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("LOBBY_ROSTER=page sends no 316 on membership changes (regression)", async () => {
+    const { log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", lobbyRoster: "page" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      const first = await enter({}, log, harness);
+      a = first.client;
+      const ra = await a.nextPacket();
+      expect(ra.id).toBe(72);
+
+      const second = await enter({}, log, harness);
+      b = second.client;
+      const rb = await b.nextPacket();
+      expect(rb.id).toBe(72);
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false); // page-only: no arrival refresh
+      b.sendPacket(12);
+      await Bun.sleep(120);
+      expect(a.hasQueuedPacket()).toBe(false); // page-only: no departure refresh
     } finally {
       a?.close();
       b?.close();
