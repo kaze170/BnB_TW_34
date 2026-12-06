@@ -21,6 +21,7 @@ import type { Connection, Logger } from "../src/net/connection.ts";
 import { RoomRegistry } from "../src/rooms.ts";
 import { ClientSim } from "./clientSim.ts";
 import { decodeFrameD3, encodeFrameD2, peekId } from "../src/protocol/frame.ts";
+import { buildChannelTableStream, defaultChannelTableRows } from "../src/protocol/channelTable.ts";
 import { PayloadReader, PayloadWriter } from "../src/protocol/primitives.ts";
 
 function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
@@ -46,6 +47,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     profile73: "none",
     lobbyState: "none",
     roomInvite: "none",
+    channelTable: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -3442,6 +3444,129 @@ describe("round T: lobby-state field map (§13.14)", () => {
       await Bun.sleep(100);
       expect(lines.some((l) => l.includes("C→S 82 lobbyState82 (empty)"))).toBe(true);
       expect(lines.some((l) => l.includes("C→S 365 lobbyFlag365 (empty)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round W: channel-table push (§13.15)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Raw stream bytes for the default one-row table (name "Channel", fields 0). */
+  const DEFAULT_STREAM_HEX = "0100070000004368616e6e656c" + "00".repeat(16);
+
+  /** Login collecting every S→C packet through id4 (79/10 may interleave). */
+  async function loginCollect(
+    overrides: Partial<ServerConfig>,
+    log: Logger,
+  ): Promise<{
+    harness: ReturnType<typeof startHarness>;
+    client: ClientSim;
+    packets: Array<{ id: number; reader: PayloadReader }>;
+  }> {
+    const harness = startHarness(overrides, log);
+    const client = new ClientSim();
+    try {
+      const g = await client.connect("127.0.0.1", harness.running.port);
+      expect(g.connectType).toBe(0);
+      client.sendId0([0, 0, 0, 0]);
+      const packets: Array<{ id: number; reader: PayloadReader }> = [];
+      for (;;) {
+        const p = await client.nextPacket();
+        packets.push(p);
+        if (p.id === 4) break;
+        if (packets.length > 12) throw new Error(`too many login packets: ${packets.map((q) => q.id)}`);
+      }
+      // id10 (CHANNEL_TABLE=id10) is sent right after id4 — drain it too.
+      await Bun.sleep(50);
+      while (client.hasQueuedPacket()) packets.push(await client.nextPacket());
+      return { harness, client, packets };
+    } catch (e) {
+      client.close();
+      harness.stop();
+      throw e;
+    }
+  }
+
+  test("buildChannelTableStream: LE row layout matches sub_65CCC7 field order", () => {
+    const hex = Buffer.from(
+      buildChannelTableStream([
+        {
+          name: "A",
+          field1: 0x0102,
+          field2: 0x03,
+          field3: 0x04,
+          field4: 0x0506,
+          field5: 0x07,
+          field6: 0x08,
+          field7: 0x09,
+          field8: 0x0a,
+          field9: 0x0b0c,
+          field10: 0x0d0e,
+          field11: 0x0f,
+          field12: 0x10,
+        },
+      ]),
+    ).toString("hex");
+    expect(hex).toBe("01000100000041" + "0201" + "03" + "04" + "0605" + "07" + "08" + "09" + "0a" + "0c0b" + "0e0d" + "0f" + "10");
+    expect(Buffer.from(buildChannelTableStream(defaultChannelTableRows())).toString("hex")).toBe(DEFAULT_STREAM_HEX);
+  });
+
+  test("CHANNEL_TABLE=id79 → S→C 79 between id51 and id4, byte-exact (echo 0)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client, packets } = await loginCollect({ channelTable: "id79" }, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51, 79, 4]);
+      const r79 = packets.find((p) => p.id === 79)!.reader;
+      expect(r79.u32()).toBe(0); // echo: fresh-client checksum 0
+      expect(r79.u8()).toBe(1); // flag ≠ 0 → parse + file write
+      expect(Buffer.from(r79.stream()).toString("hex")).toBe(DEFAULT_STREAM_HEX);
+      expect(r79.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("CHANNEL_TABLE=id79 pushed (echo=0, stream=29B)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("CHANNEL_TABLE=id10 → S→C 10 right after id4, byte-exact (no echo)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client, packets } = await loginCollect({ channelTable: "id10" }, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51, 4, 10]);
+      const r10 = packets.find((p) => p.id === 10)!.reader;
+      expect(r10.u8()).toBe(1); // flag ≠ 0 → parse + file write
+      expect(Buffer.from(r10.stream()).toString("hex")).toBe(DEFAULT_STREAM_HEX);
+      expect(r10.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("CHANNEL_TABLE=id10 pushed (stream=29B)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("CHANNEL_TABLE=none (default) pushes neither 79 nor 10", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client, packets } = await loginCollect({}, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51, 4]);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("CHANNEL_TABLE"))).toBe(false);
     } finally {
       client.close();
       harness.stop();

@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 152 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 156 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -49,6 +49,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `PROFILE_73` | `none` | profile answer (PROTOCOL.md §13.3, round S): `none` = absorb + log the C→S 66 name/session click; `auto` = answer with the full S→C 73 `PUserInfoResult` body (reader `sub_4374A5`, builder `src/protocol/puserinfo73.ts`) — target == own minted `playerName` → `present=1, a7=1` (MyPage dialog, arms the `dword_8D89E8` 316 listener) + `a8` = session slot (peers insertion order, TW solo = 0); target == any connected `playerName` → `present=1, a7=0` (UserPage → auto C→S 292, absorbed) with no `a8` byte; unknown target → `[u32 0]` = the client's evidenced **NotRegisteredId box** (real miss semantics). All other fields 0/"" with the config(4)/config(8)/config(30) blocks omitted (absent-key default; config-on client desyncs the tail) |
 | `LOBBY_STATE` | `none` | lobby-state field map (PROTOCOL.md §13.14, round T): `none` = no push; `id78` = on every lobby entry (C→S 297) push S→C 78 `[u32 count, count×(u32 key, str value)]` with all connected players as `(playerSessionId → playerName)` — the client clears + refills its id→string map (`sub_649EB8`; display-string / name carrier for profile & dialog lookups) and replies `C→S 9 [u32]` (first push only — stage+97 latch, absorbed as `loginState9`) + `C→S 82 [empty]` (always, absorbed `lobbyState82`) + `C→S 365 [empty]` (client config25, absorbed `lobbyFlag365`) — the reply absorbs stay registered even when the knob is off. Real-server trigger/content = capture-needed |
 | `ROOM_INVITE` | `none` | C→S 21 invite relay (PROTOCOL.md §13.4/§13.13): `none` = absorb + log only (round P); `relay` = forward to the connection whose minted `playerName` matches, delivering S→C 24 `[u16 room.slot, u32 room.sessionId, str inviterName, str room.password]` (flag0 shape; inviter's room via `RoomRegistry.findByMember`) to the target — unknown name / self-target / inviter roomless → warn, no push (no evidenced ack either) |
+| `CHANNEL_TABLE` | `none` | channel-table push (PROTOCOL.md §13.15, round W): `none` = no push; `id79` = S→C 79 `[u32 echo=0, u8 1, stream]` between the id51 recipe and id4 — the only window the client accepts (stage+97 latch set at id4; echo must equal its local `channel2_???.ssd` checksum, 0 on a fresh install) — applied via `sub_65D2A1` into `CChannelCache` and written back to the local file; `id10` = S→C 10 `[u8 1, stream]` right after id4 — ungated, same stream minus the echo. Stream = one row (`Channel`, twelve fields 0, LE layout in §13.15); content policy is static (row semantics need a capture) |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
 | `DB_PATH` | `data/bnb.sqlite` | SQLite file (accounts scaffold + login attempts) |
@@ -230,6 +231,12 @@ Configuration (environment variables, see `src/config.ts`):
   registered regardless of the knob; tests cover the byte-exact map walk
   (solo → 1 entry, second entrant → 2 entries in insertion order), the
   first-push 9 + always-82 acks, and the knob-off silence.
+  Round W adds **`CHANNEL_TABLE=id79|id10`** (channel-table push, §13.15):
+  the LE stream builder (`src/protocol/channelTable.ts`) is asserted field-by-
+  field against `sub_65CCC7`'s read order, `id79` lands byte-exact between
+  id51 and id4 with echo 0 (the pre-latch window — the client's stage+97
+  gate rejects anything after id4), `id10` lands right after id4 with no
+  echo, and the default knob stays silent.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -295,7 +302,7 @@ Configuration (environment variables, see `src/config.ts`):
   password / locked — no evidenced server trigger in the mapped flows; only member
   count `0x004` fires),
   the **S→C 100** stage push (its client-side effects are mapped in §13.11 but no
-  server flow needs it yet; S→C 78 now ships behind `LOBBY_STATE=id78`, round T),
+  server flow needs it yet; S→C 78 now ships behind `LOBBY_STATE=id78`, round T, and S→C 79/10 behind `CHANNEL_TABLE`, round W),
   and per-room member kick/owner rules (membership is a plain
   set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
   mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*

@@ -26,6 +26,7 @@ import {
 import { buildGreetingFrame } from "../protocol/greeting.ts";
 import { PayloadReader, PayloadWriter } from "../protocol/primitives.ts";
 import { buildMultisvrRaw } from "../protocol/ssd.ts";
+import { buildChannelTableStream, defaultChannelTableRows } from "../protocol/channelTable.ts";
 
 export type Stage = "login" | "game";
 
@@ -276,6 +277,23 @@ export class Connection {
     });
     this.sendPacket(51, (w) => w.u8(0));
 
+    // CHANNEL_TABLE=id79 (PROTOCOL.md §13.15): S→C 79 must land BEFORE id4 —
+    // id4's success path sets the stage+97 latch (sub_62F001) and the client
+    // then silently ignores every 79. The payload's first u32 must equal the
+    // client's local channel2_???.ssd checksum (sub_65CC09); a fresh install
+    // has no file → 0, which is what we send. flag=1 → the client parses the
+    // stream into CChannelCache (sub_65D2A1) and rewrites its local file
+    // (sub_65CE39 → channel2_%03d%s.ssd).
+    if (this.cfg.channelTable === "id79") {
+      const blob = buildChannelTableStream(defaultChannelTableRows());
+      this.sendPacket(79, (w) => {
+        w.u32(0); // echo: fresh-client checksum 0 (§13.15)
+        w.u8(1); // flag ≠ 0 → parse + file write
+        w.stream(blob);
+      });
+      this.log.info(`${this.ip} CHANNEL_TABLE=id79 pushed (echo=0, stream=${blob.length}B)`);
+    }
+
     // Login result (PROTOCOL.md §7.4, round O): the real server's id4 lands in
     // the stage dispatcher after the sync recipe. status 0 = success; authFlag=1
     // skips the ForbiddenAuthen strings (0 would store them); count must equal
@@ -295,6 +313,18 @@ export class Connection {
       w.u16(0); //      +512
       w.u8(0); //      +680  (+684 if client bit1 — omitted, overrun→0)
     });
+
+    // CHANNEL_TABLE=id10 (PROTOCOL.md §13.15): same stream without the echo —
+    // id10 is ungated in the client's dispatcher (sub_65D2A1 + sub_661200,
+    // no stage+97 / checksum check), so it works at any point after login.
+    if (this.cfg.channelTable === "id10") {
+      const blob = buildChannelTableStream(defaultChannelTableRows());
+      this.sendPacket(10, (w) => {
+        w.u8(1); // flag ≠ 0 → parse + file write
+        w.stream(blob);
+      });
+      this.log.info(`${this.ip} CHANNEL_TABLE=id10 pushed (stream=${blob.length}B)`);
+    }
 
     this.stage = "game";
     this.store.recordLoginAttempt({

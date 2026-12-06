@@ -409,7 +409,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 152 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 156 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -552,7 +552,7 @@ No client-side wait pairs any entry packet with a reply; the lobby renders from 
 - the **73 ↔ 297 entry pairing is inferred** (packet name + enter timing), not proven by a client-side wait — but the **66 ↔ 73 profile pairing is semantically evidenced** (round L): the answer drives `sub_4DDDCB`'s UI (`present=0` → "NotRegisteredId" box, `a7=0` → `CUserPageDialog` + auto C→S 292, `a7=1` → `CMyPageDialog`); a real-server capture would still settle the entry-push question;
 - minimal valid body: `u32 present = 0` — `sub_4374A5` stops after that first field (§13.3), so a one-u32 push parses cleanly. **Round-L caveat**: a real client renders `present=0` as its **"NotRegisteredId" message box** (§13.3), so `POST_LOBBY=id73` is a push-path test knob, not a UX-correct profile answer.
 
-Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above). The **profile-answer** knob is separate: `PROFILE_73=none|auto` (round S, §13.3) answers the click-query `C→S 66` with the full body — that is the path that actually opens a dialog. Two further state pushes are mapped: **S→C 78 field map** (round T, §13.14 — knob `LOBBY_STATE=none|id78`, answered by `C→S 9`/`82`/`365`) and S→C 79 channel-table update (open — needs the `C→S 9` opaque echo plus the `sub_65CE39` blob).
+Reference-server knob: `POST_LOBBY=none|id73` (default `none`) — answers the unconditional 297 with `id73 [u32 0]` (see caveat above). The **profile-answer** knob is separate: `PROFILE_73=none|auto` (round S, §13.3) answers the click-query `C→S 66` with the full body — that is the path that actually opens a dialog. Two further state pushes are mapped: **S→C 78 field map** (round T, §13.14 — knob `LOBBY_STATE=none|id78`, answered by `C→S 9`/`82`/`365`) and S→C 79/10 channel-table push (round W, §13.15 — knob `CHANNEL_TABLE=none|id79|id10`).
 
 ### 13.3 S→C 73 `PUserInfoResult` read layout (`sub_4374A5`, L55956)
 
@@ -1057,4 +1057,62 @@ does.
 
 **Reference-server knob**: `LOBBY_STATE=none|id78` (default `none`) — `id78` pushes the map on **every lobby entry (C→S 297)**, content policy = all connected players as `(playerSessionId → playerName)` (plausible name-provider use; the real server's trigger and content are unmapped). The reply absorbs (`lobbyState82`, `lobbyFlag365`, existing `loginState9`) are registered **regardless of the knob** (no knob for absorb-only ids).
 
-**Still open in this family**: S→C 79 = channel-table update (`sub_4DB449` L194776) — gated on the payload's first u32 echoing `sub_65CC09(dword_8D275C)` (the value the client sends as C→S 9), then `sub_65D2A1` → `sub_65CE39` parses the server-list blob into `dword_8D275C` (4096-byte rows) and rebuilds `dword_8D606C`; and S→C 100 `[u16 stage]` (§13.12) replies `C→S 78`/`C→S 368` — square stage unreachable. S→C 7 (channel directive `[u8≠0, u8, u32, u32≠0, u16≠0]` → `sub_4E75E8`: stores into `dword_8D2760`, then **C→S 6** `[u8 count, count×(str name, u32 id)]` session-list upload — or `PostQuitMessage` when the local gate `sub_631F28(obj,1)` fails) is characterized but unpushed: the stored channel params feed later channel UI (`sub_4741DF` L110790 indexes `dword_8D275C+64528+4×field3` when stage 11), so a push needs capture-verified field values first. The client's independent **C→S 7 `[str]`** crash-info upload (`sub_62D843` L494271, reads `CA_Crash_info.nfo`; sibling builder `sub_6589AD` reads `Crash_CA.dmp.log`) plus the paired **C→S 8** dump transfer are **absorbed** (round V, §12.6) — never sent without a crash flow.
+**Still open in this family**: S→C 100 `[u16 stage]` (§13.12) replies `C→S 78`/`C→S 368` — square stage unreachable. S→C 7 (channel directive `[u8≠0, u8, u32, u32≠0, u16≠0]` → `sub_4E75E8`: stores into `dword_8D2760`, then **C→S 6** `[u8 count, count×(str name, u32 id)]` session-list upload — or `PostQuitMessage` when the local gate `sub_631F28(obj,1)` fails) is characterized but unpushed: the stored channel params feed later channel UI (`sub_4741DF` L110790 indexes `dword_8D275C+64528+4×field3` when stage 11), so a push needs capture-verified field values first. The client's independent **C→S 7 `[str]`** crash-info upload (`sub_62D843` L494271, reads `CA_Crash_info.nfo`; sibling builder `sub_6589AD` reads `Crash_CA.dmp.log`) plus the paired **C→S 8** dump transfer are **absorbed** (round V, §12.6) — never sent without a crash flow.
+
+### 13.15 S→C 79 / S→C 10 channel-table push (round W)
+
+**Routing** — both ids land in the general table `CStage::sub_4E1393` (§12.2), small-id branch L200329–56:
+
+- **79** → `sub_4DB449` (L194776): gated apply (below). The dispatcher has no gate of its own — the test lives inside the handler.
+- **10** → `sub_65D2A1(dword_8D606C)` + `sub_661200(dword_8D2760)` (L200016): **ungated** — the same parse body as 79's success path plus the channel-UI notify, callable at any stage.
+- Companion **S→C 12** → `sub_65D0EF` (L537758): `[u16 count, count×u8 status]` where `count` must equal the cache's slot count (`sub_438F32(this+2)`) and each byte goes to `sub_65CFDB(slot, i, v)` — a per-entry status fill that presupposes an existing table; not pushed (no captured content).
+
+**The two 79 gates** (`sub_4DB449`, both silent — mismatch = no parse, no log, no reply):
+
+1. `*(dword_8D1AC0 + 97) == 0` — the **stage+97 latch** (`sub_62F001`), set by the id4 success path (`sub_5D346B` §7.4), the first S→C 78 (`sub_4DB48D`), and the China-login paths (`sub_5CFA34`); reset only on select-server failure (L416245). In the TW flow it flips to 1 at id4 success → **79 is usable only in the pre-id4 window**.
+2. payload's first `u32 == sub_65CC09(dword_8D275C)` — the **checksum echo**.
+
+**Checksum** (`sub_65CC09` = `*(cache + 48140)`): written only by `sub_65CB84` (L537436, the filename setter — `channel2_%03d%s.ssd`): file loads (`sub_724870` below) → the verified hash; **no file → 0** (and row count 0). Pushes never update it — a same-session second 79 still echoes the connect-time value. The client reports its value as **C→S 9 `[u32]`** after id4 (§7.4) — after the latch, too late to inform any 79 — so the real server must know the hash from the channel files it distributes; a **fresh TW install has no file → 0**.
+
+**Parse** (`sub_65D2A1` L537858 → `sub_65CE39` L537570 → `sub_65CCC7` L537510): `u8 flag`; 0 → return; else the packet's stream field (§5 `w.stream`) is parsed plain-LE (no field masks) into `dword_8D275C` and `sub_661200(dword_8D2760)` notifies the channel UI:
+
+```
+u16 count
+count × row:
+  str  name      u32 len + bytes   (≤32 kept, stride 33 @cache+12)
+  u16 field1     → dword slot @37900
+  u8  field2     → @41996
+  u8  field3     → @43020    normalizer: field6/5==1 && field3==10
+  u16 field4     → @44044              → field6 %= 5, field3 = 18
+  u8  field5     → @46092
+  u8  field6     → @47116
+  u8  field7     → @48144
+  u8  field8     → @52240
+  u16 field9     → @56336
+  u16 field10    → @60432
+  u8  field11    → @64528
+  u8  field12    → @68624
+```
+
+Row semantics are unmapped (no capture); the client's normalizer stays idle on all-zero fields.
+
+**Local file + checksum algorithm**: `sub_65CE39` (flag≠0) writes the stream through `sub_723DD0` = `"ssi1" + u32 LE hash + data` where `hash = sub_6E12D0(0, data, len)` = **Adler-32 with init a=0, b=0** (mod 0xFFF1; standard Adler starts a=1). Load (`sub_724870`): magic `ssi1` → stored hash → recompute over data, mismatch → load fails. Write failure (filename never set — `sub_65CB84` normally runs in the server-select/connect path `sub_5D3E30`/`sub_5D4367`, before id0) **throws `CAppException`** inside the packet dispatch; no SEH handler is visible in the decompile — treat the normal TW connect flow (filename always set) as the supported case.
+
+**Wire** (packet layer; the echo/flag are degree-2 field masks, the stream is `w.stream`):
+
+```
+S→C 79:  [u32 echo ^0x96CA5395 BE][u8 flag=1 ^0x5A][u32 len ^mask, chunk-masked bytes]
+S→C 10:  [u8 flag=1 ^0x5A][u32 len ^mask, chunk-masked bytes]
+```
+
+Test vector (default one-row table, name `Channel`, twelve fields 0) — raw stream = `0100070000004368616e6e656c` + 16 zero bytes (29 B).
+
+**Opposite-direction ids**: **C→S 79** `[u16 index]` is a lobby page/fetch (§13.1 row 3 — session-list-size-gated at enter, skipped right after login; also the S→C 3 group-2 fetch, §13.13) — already **absorbed as `lobbyPage79`** (log-only). **C→S 10** = `ReqDisconn` (`[empty]` L415069; `[str sessionName]` per session in the ErrLoginAlready report loop L410828, China multi-session) — never sent against this server (id4 status is always 0), stays unknown-id → warn (§8).
+
+**Reference-server knob**: `CHANNEL_TABLE=none|id79|id10` (default `none`; `server/src/protocol/channelTable.ts`):
+
+- `id79` — push between the id51 recipe and id4 (the only pre-latch window), echo `0`, flag 1, stream = the default one row.
+- `id10` — push right after id4 (ungated), same stream minus the echo.
+- Echo-0 matches a **fresh install** (no file → 0). A client that already holds a `channel2_…ssd` with a foreign hash silently keeps its file — with this server's static single-row content the visible result is identical; use `id10` when guaranteed delivery matters. No new absorbs: 79/10 are S→C only and the C→S 9 echo is already `loginState9` (§12).
+
+**Tests** (`handshake.test.ts`, round W): LE stream layout against the field order above, `id79` byte-exact between id51 and id4 (echo 0 + flag + stream), `id10` byte-exact right after id4, and knob-off silence.

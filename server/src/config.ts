@@ -115,6 +115,14 @@
  *                                 C→S 365 [empty] when its config flag25 is on —
  *                                 all three absorbed (9 as loginState9).
  *                                 The real server's trigger/content = capture-needed.
+ *   CHANNEL_TABLE       none | id79 | id10                (default none — PROTOCOL.md §13.15)
+ *                        none   → no channel-table push
+ *                        id79   → push S→C 79 [u32 echo=0, u8 1, stream] between the id51
+ *                                 recipe and id4 — the only window the client accepts
+ *                                 (stage+97 latch set by id4; echo must match the local
+ *                                 channel2_???.ssd checksum — 0 on a fresh install)
+ *                        id10   → push S→C 10 [u8 1, stream] right after id4 — ungated,
+ *                                 same stream body as 79 minus the echo
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -184,6 +192,13 @@ export type LobbyStateMode = "none" | "id78";
  * `RoomRegistry.findByMember`). `none` (default) = absorb + log only.
  */
 export type RoomInviteMode = "none" | "relay";
+/**
+ * Channel-table push (round W, PROTOCOL.md §13.15): `none` (default) = no
+ * push; `id79` = S→C 79 between the id51 recipe and id4 (pre-latch window,
+ * echo 0); `id10` = S→C 10 after id4 (ungated). Both carry the same
+ * one-row stream built by protocol/channelTable.ts.
+ */
+export type ChannelTableMode = "none" | "id79" | "id10";
 
 export interface ServerConfig {
   host: string;
@@ -207,6 +222,7 @@ export interface ServerConfig {
   profile73: Profile73Mode;
   lobbyState: LobbyStateMode;
   roomInvite: RoomInviteMode;
+  channelTable: ChannelTableMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -286,6 +302,10 @@ export function loadConfig(): ServerConfig {
   if (roomInvite !== "none" && roomInvite !== "relay") {
     throw new Error("ROOM_INVITE must be none|relay");
   }
+  const channelTable = envStr("CHANNEL_TABLE", "none");
+  if (channelTable !== "none" && channelTable !== "id79" && channelTable !== "id10") {
+    throw new Error("CHANNEL_TABLE must be none|id79|id10");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -312,6 +332,7 @@ export function loadConfig(): ServerConfig {
     profile73: profile73 as Profile73Mode,
     lobbyState: lobbyState as LobbyStateMode,
     roomInvite: roomInvite as RoomInviteMode,
+    channelTable: channelTable as ChannelTableMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),
