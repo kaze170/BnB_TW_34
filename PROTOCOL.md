@@ -1096,7 +1096,7 @@ count × row:
 
 Row semantics are unmapped (no capture); the client's normalizer stays idle on all-zero fields.
 
-**Local file + checksum algorithm**: `sub_65CE39` (flag≠0) writes the stream through `sub_723DD0` = `"ssi1" + u32 LE hash + data` where `hash = sub_6E12D0(0, data, len)` = **Adler-32 with init a=0, b=0** (mod 0xFFF1; standard Adler starts a=1). Load (`sub_724870`): magic `ssi1` → stored hash → recompute over data, mismatch → load fails. Write failure (filename never set — `sub_65CB84` normally runs in the server-select/connect path `sub_5D3E30`/`sub_5D4367`, before id0) **throws `CAppException`** inside the packet dispatch; no SEH handler is visible in the decompile — treat the normal TW connect flow (filename always set) as the supported case.
+**Local file + checksum algorithm**: `sub_65CE39` (flag≠0) writes the stream through `sub_723DD0` = `"ssi1" + u32 LE hash + data` where `hash = sub_6E12D0(0, data, len)` = **Adler-32 with init a=0, b=0** (mod 0xFFF1; standard Adler starts a=1). Load (`sub_724870`): magic `ssi1` → stored hash → recompute over data, mismatch → load fails. Write failure (filename never set — `sub_65CB84` normally runs in the server-select/connect path `sub_5D3E30`/`sub_5D4367`, before id0) **throws `CAppException`** inside the packet dispatch; no SEH handler is visible in the decompile — treat the normal TW connect flow (filename always set) as the supported case. The notify target `dword_8D2760` (both 79 and 10 call `sub_661200` on it) must already be constructed — the real client's own 79/10 pushes depend on the same singleton, so a client that accepts them accepts ours.
 
 **Wire** (packet layer; the echo/flag are degree-2 field masks, the stream is `w.stream`):
 
