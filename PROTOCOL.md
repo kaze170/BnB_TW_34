@@ -925,10 +925,10 @@ insertion order, requester included), page = `index..index+10`, header echoes
 the requested index. Names are **server-minted `Player{n}`**
 (`Connection.playerName` — no credential packet exists, §7) and every
 id-bearing u32 carries the connection's `playerSessionId`: the binary never
-names those fields, and the row-click triple (`sub_62BE5E` row /
-`sub_62A5A9` sessionId / name, §13.4) reads one of them — a uniform fill
-makes any read correct. 79 → 3 stays log-only (group-2 content unmapped);
-240/256 are not pushed (fetch trigger unmapped / TW no-op).
+names those fields, and **no located client path parses them** (post-R
+tracing below) — a uniform fill makes any read correct. 79 → 3 stays
+log-only (group-2 content unmapped); 240/256 are not pushed (fetch trigger
+unmapped / TW no-op).
 
 **Invite relay**: `ROOM_INVITE=none|relay` (default `none`) — `relay`
 forwards C→S 21 to the connection whose `playerName` matches the request's
@@ -939,3 +939,33 @@ inviterName, str room.password]` (flag0 shape) to the target. Failure paths
 evidenced ack to the inviter either. Round P's "relay open until roster"
 item closes here; the 24 accept path (dialog76 with the invite password)
 already parses via `join76.ts` (§13.8).
+
+**Client-side semantics (post-R tracing)**:
+
+- **Session list ≠ roster.** `dword_8D1810` (element stride 72 B, name at
+  `+5 dword` via `sub_662288`, id array at `+95 dword` via `sub_662268`,
+  size `sub_66249E` = `sub_438F32(obj+8)`) is the *session-member* list —
+  the login flow seeds it with self only (the 1/2-resize paths are
+  `CLoginStageChina`-only, §12.5), so it stays 0/1 on TW. It backs the
+  **session row-click** (`sub_4DE3F0` → C→S 305 + 66 `[str name from
+  sub_662288(row), u8 1, u8 row]`), `CSelectUserDlg` (bounds-checked
+  against `sub_66249E`, then `sub_4C6177` → C→S 71) and the id389 / 73 /
+  79 guards — **not** the lobby roster, which is the CUserMap display
+  above.
+- **Invite-target triple.** The `mgr1814` triple written before C→S 21
+  (`sub_62B5D5` row / `sub_62A59C` (+104) sessionId / `sub_62C8E2` name)
+  is set only from **server-provided** values on every located path:
+  S→C 90's strategy vt+52 (`[u16 slot, u32 sessionId]` — Exchange
+  `sub_4F0C5D` adds a stage flag; notes_strategy_75_83.txt), the S→C 24
+  accept (`sub_4EA384`), room-row clicks (slot dword17) and chat /
+  exchange pushes (`CChatStage::sub_4D185E` case 3: `[u16, u32]` → stage
+  17). A function-level scan finds **no CUserMap reader that also stores
+  the triple** (11 × 25 functions, intersection ∅) — a roster-row-click
+  store, if it exists, is unmapped (open); the uniform session-id fill
+  sidesteps it either way.
+- **Refresh = client re-fetch; no push evidenced.** C→S 64's callers are
+  the page arrows (`±1`, L201833 / L201849) and six re-fetches on arrival
+  paths (`0` or caller-relative: L212155, L368238, L430610, L430638,
+  L430676, L436882 — square→lobby transitions among them) — the client
+  re-requests on its own lobby arrival; no presence-push trigger for
+  S→C 72 was found (roster presence-refresh stays open).
