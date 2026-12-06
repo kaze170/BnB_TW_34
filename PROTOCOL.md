@@ -334,6 +334,46 @@ Reference file in repo: `multisvr.ssd` = 16 entries (`00 | 10 00 | ip port flag 
 
 `multisvrn.ssd` (config bit68, parser `sub_660873`): `u8 count` × `{ u8 idx, str, str }` — separate format.
 
+### 7.4 S→C id4 — login result (round O)
+
+The sync recipe (§7.2) ends at id51; the real server's **id4** then lands in the stage dispatcher — `CLoginStage::sub_5D5D83` routes id **4** → `sub_5D5042` (L414727; ids 5/6/11/12/57/59 route to their own handlers) — which reads a **`u8 status`** and ladders on it:
+
+| status | meaning | extra payload reads |
+|---|---|---|
+| **0** | success → `sub_5D346B` (L413313) | success body, below |
+| 1 | `ErrLoginNotRegistered` dialog | none |
+| 2 | `ErrLoginAlready` dialog — client also **sends C→S 10 `[empty]`** (`ReqDisconn`, L415070) | none |
+| 3 | `ErrLoginUnknown` dialog | none |
+| 4 | ban: `ErrLoginConnectionForbidden(…Until)` / `ErrLoginForbiddenNexonID(…Until)` per bitmask bits 64/32 + timestamps | `[u8 (discarded), u16 t1, u16 t2, (u8 if flag32)]` (L414836) |
+| 5 | `CNewUserDlgChina` new-user dialog | `[u8 count, count×u8]` (L414808) |
+
+**Success body** (status 0; all reads from `sub_5D5042`/`sub_5D346B`):
+
+```
+u16 authFlag        → dword_8D1790+252 (sub_66318F); == 0 stores a
+                      "ForbiddenAuthenForOnePlayer/TwoPlayers" string (L413397)
+                      → send ≠ 0 (we send 1)
+u8  count           → MUST equal the client's protected session count
+                      (sub_66249E = obfuscated load at mgr+8; TW's CLoginStage
+                      never pre-sizes — the 1/2 resize is CLoginStageChina-only
+                      — so 0 at login). count × record:
+  record: u32, u32, u16, u16, u32, u32, str, u8, str, u32, u8, u16, u8,
+          [u16, u16 if bitmask bit30], u32, u8, u8, u32, u8
+          (setters: dword_8D1AD0 per-session fields + dword_8D1810 session
+          records incl. the name str; full field meanings unmapped)
+u8  tail1  → dword_8D1790+288
+u8  tail2  → +356
+u8  tail3  → +368
+u16 tail4  → +512
+u8  tail5  → +680
+[u8 tail6  → +684 only if client bitmask bit1 — omitted by the reference
+             server: a bit1 client overruns to 0 (harmless, §5)]
+```
+
+Then the client **replies C→S 9 `[u32]`** = `sub_65CC09(dword_8D275C)` (opaque per-server value), resets selection (`sub_62A799(mgr,0)`), and sets stage+97=1 if it was 0. **Caveat**: a client with bitmask **bit5** expects a 2-byte prefix (`[u8,u8]` selection setters, L415141) before the body — without it the parse desyncs into the `count == sub_66249E` check and the body is **silently skipped** (no reply9); no capture settles bit5's default, so the reference server sends the no-prefix form. The same handler's `stage+97` flag also gates the S→C 78 reply (§13.4).
+
+**Reference-server**: the recipe now always sends **id4 = `[u8 0][u16 1][u8 0][u8 0][u8 0][u8 0][u16 0][u8 0]`** after id51 (`connection.ts`), before the `POST_LOGIN` push; the reply **C→S 9 is absorbed** as `loginState9` (ungated — the other 9-sender is the S→C 78 handler, lobby-side).
+
 ---
 
 ## 8. Dispatch (S→C) & C→S references
@@ -364,12 +404,12 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
    - recv (C→S, d2): accumulate; length = `(BE16@2 ^ 0xA569) + 5`; max `0x1FFFE`; verify stamp `(key8+231)^(192+recvSeed)`; decrypt §4.2 seed=`recvSeed`; CRC8 check init `seed&0xFF` over plaintext; `recvSeed += 3`.
    - send (S→C, d3): payload → stamp `(key8+231)^(102+sendSeed)` → `0` → `BE32(P ^ 0x96CA5395)` → cipher seed=`sendSeed` → CRC8; `sendSeed += 3`.
    - (Client-side view, for tests: it parses the greeting as plain `BE16@1 + 3`, and normal S→C frames as `(BE32@2 ^ 0x96CA5395) + 7`.)
-4. **Login**: parse id0 (N∈{4,5,6}; N=5 ⇒ config `sendId67`); reply 192, 2, [67], 1, 51 all `[u8 0]` per §7.2; honor 10 s per-packet pacing loosely (faster is fine — client polls 100 ms).
+4. **Login**: parse id0 (N∈{4,5,6}; N=5 ⇒ config `sendId67`); reply 192, 2, [67], 1, 51 all `[u8 0]` per §7.2, then the **id4 login result** (§7.4, minimal success body) and absorb the client's C→S 9 ack; honor 10 s per-packet pacing loosely (faster is fine — client polls 100 ms).
 5. **Dispatch**: ID `BE16^0xA569`; fields per `notes_cs_sequences.txt` (C→S) / `notes_handler_reads.txt` (S→C); route via `notes_dispatch_tables.txt` per current stage.
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 137 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 138 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -432,7 +472,7 @@ A second queue path (`sub_630E7D` tail → `CMainWnd VT+164` = `sub_63368C` → 
 
 ### 12.4 First S→C after login — what advances the client out of `CLoginStage`
 
-`CLoginStage` falls through to `CStage::sub_4E1393` for every id, so these base-table pushes work from stage 1:
+`CLoginStage` falls through to `CStage::sub_4E1393` for every id, so these base-table pushes work from stage 1. (The **id4 login result** — §7.4 — arrives *before* them, right after id51; it does not change stage, only sets stage+97 and elicits C→S 9.)
 
 | S→C id | path | effect |
 |---|---|---|

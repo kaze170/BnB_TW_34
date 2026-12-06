@@ -3,7 +3,7 @@
  *
  * Stages:
  *   login — greeting sent on open; first inbound frame must be id0 (N u32s, N ∈ 4..7);
- *           replies 192, 2, [67], 1, 51 (all flag=0 no-ops, or id1 carrying the
+ *           replies 192, 2, [67], 1, 51, then id4 login-result (§7.4), or id1 carrying the
  *           server list when SERVER_LIST=self) → game
  *   game  — frames handed to the dispatch hook (game logic is out of scope; see
  *           PROTOCOL.md §12 "post-login game flow"; POST_LOGIN pushes the chosen
@@ -253,6 +253,26 @@ export class Connection {
       }
     });
     this.sendPacket(51, (w) => w.u8(0));
+
+    // Login result (PROTOCOL.md §7.4, round O): the real server's id4 lands in
+    // the stage dispatcher after the sync recipe. status 0 = success; authFlag=1
+    // skips the ForbiddenAuthen strings (0 would store them); count must equal
+    // the client's protected session count (TW CLoginStage never pre-sizes → 0
+    // → no records); tail zeros (the bit1-gated trailing u8 is omitted — a
+    // client with bit1 overruns to 0, harmless). Clients with bitmask bit5 read
+    // a 2-byte prefix this form lacks → body desyncs into the count check and is
+    // silently skipped (no reply) — accepted: no capture settles bit5's default.
+    // The success path replies C→S 9 [u32] (absorbed as loginState9).
+    this.sendPacket(4, (w) => {
+      w.u8(0); // status: success (1=NotRegistered 2=Already 3=Unknown 4=ban 5=new-user)
+      w.u16(1); // authFlag ≠ 0 → clean
+      w.u8(0); // session count = 0 records
+      w.u8(0); // tail: mgr1790+288
+      w.u8(0); //      +356
+      w.u8(0); //      +368
+      w.u16(0); //      +512
+      w.u8(0); //      +680  (+684 if client bit1 — omitted, overrun→0)
+    });
 
     this.stage = "game";
     this.store.recordLoginAttempt({

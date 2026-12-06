@@ -126,6 +126,21 @@ async function login(
       if (p.id === 51) break;
       if (packets.length > 10) throw new Error("too many login packets");
     }
+    // Round O: id4 login result follows the sync recipe (§7.4) — consume it
+    // exactly like the stage pump would, verify the minimal success body, and
+    // reply C→S 9 [u32] like the real client (sub_5D346B).
+    const loginResult = await client.nextPacket();
+    expect(loginResult.id).toBe(4);
+    expect(loginResult.reader.u8()).toBe(0); // status: success
+    expect(loginResult.reader.u16()).toBe(1); // authFlag ≠ 0 → clean
+    expect(loginResult.reader.u8()).toBe(0); // count: 0 records
+    expect(loginResult.reader.u8()).toBe(0); // tail +288
+    expect(loginResult.reader.u8()).toBe(0); // tail +356
+    expect(loginResult.reader.u8()).toBe(0); // tail +368
+    expect(loginResult.reader.u16()).toBe(0); // tail +512
+    expect(loginResult.reader.u8()).toBe(0); // tail +680
+    expect(loginResult.reader.remaining).toBe(0);
+    client.sendPacket(9, (w) => w.u32(0x11223344)); // loginState9 ack
     return { harness, client, packets };
   } catch (e) {
     client.close();
@@ -134,7 +149,36 @@ async function login(
   }
 }
 
-describe("greeting", () => {
+describe("login result id4 (§7.4)", () => {
+  test("recipe is 192, 2, [67], 1, 51 then id4 success body; C→S 9 is absorbed", async () => {
+    const lines: string[] = [];
+    const log: Logger = {
+      debug: (m) => lines.push(m),
+      info: (m) => lines.push(m),
+      warn: (m) => lines.push(m),
+      error: (m) => lines.push(m),
+    };
+    const { harness, client, packets } = await login([1, 2, 3, 4], {}, log);
+    try {
+      expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51]);
+      // login() consumed id4 (body asserted inside) and replied C→S 9.
+      await Bun.sleep(100);
+      expect(
+        lines.some((l) => l.includes("C→S 9 loginState9: v=0x11223344") || l.includes("v=287454020")),
+      ).toBe(true);
+      expect(client.isConnected()).toBe(true);
+      // nothing else follows under POST_LOGIN=none
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("client derives row=0 and validates connectType/channel", async () => {
     const harness = startHarness();
     const client = new ClientSim();
@@ -163,7 +207,7 @@ describe("login exchange", () => {
         expect(p.reader.u8()).toBe(0); // flag = 0 no-op
       }
       // seed bookkeeping: greeting(40→43) + 4 responses (43,46,49,52 → 55)
-      expect(client.recvSeed).toBe(43 + 4 * 3);
+      expect(client.recvSeed).toBe(43 + 5 * 3);
       const attempts = harness.store.listLoginAttempts();
       expect(attempts).toEqual([{ id0_count: 4, sent_id67: 0 }]);
     } finally {
@@ -252,7 +296,7 @@ describe("POST_LOGIN push (PROTOCOL.md §12.4)", () => {
       // so the client transitions (stage 21 → lobby 11 / square 20) without reply.
       expect(p.reader.remaining).toBe(0);
       // seed bookkeeping: greeting(40→43) + 4 login replies + push = 43 + 5*3
-      expect(client.recvSeed).toBe(43 + 5 * 3);
+      expect(client.recvSeed).toBe(43 + 6 * 3);
       expect(client.isConnected()).toBe(true);
     } finally {
       client.close();
@@ -274,7 +318,7 @@ describe("POST_LOGIN push (PROTOCOL.md §12.4)", () => {
       const p = await client.nextPacket();
       expect(p.id).toBe(381);
       expect(p.reader.remaining).toBe(0); // handler reads nothing
-      expect(client.recvSeed).toBe(43 + 5 * 3);
+      expect(client.recvSeed).toBe(43 + 6 * 3);
 
       // The real client answers with C→S 389 [u32 = session-list size = 0]
       // (sub_630792 → client sends sub_662547(dword_8D1810, 0)).
@@ -339,7 +383,7 @@ describe("POST_LOBBY push (PROTOCOL.md §13)", () => {
       expect(p.reader.u32()).toBe(0); // present = 0 → sub_4374A5 stops here
       expect(p.reader.remaining).toBe(0);
       // greeting(40→43) + 4 login replies + id13 push + id73 push = 43 + 6*3
-      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(client.recvSeed).toBe(43 + 7 * 3);
 
       expect(lines.some((l) => l.includes("C→S 314 lobbyInit"))).toBe(true);
       expect(lines.some((l) => l.includes("C→S 64 lobbyPage64: index=0"))).toBe(true);
@@ -440,7 +484,7 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
       expect(p.reader.remaining).toBe(0);
       // greeting(40→43) + 4 login replies + id13 + id83 = 43 + 6*3
-      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(client.recvSeed).toBe(43 + 7 * 3);
       expect(
         lines.some((l) =>
           l.includes("C→S 76 roomJoin76 (dialog): roomNo=0 sessionId=0x12345678 passwordLen=2 sessions=0"),
@@ -793,7 +837,7 @@ describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
       expect(p.reader.u8()).toBe(0); // C → sub_62A5B7
       expect(p.reader.remaining).toBe(0);
       // greeting(40→43) + 4 login replies + id13 + id82 = 43 + 6*3
-      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(client.recvSeed).toBe(43 + 7 * 3);
       expect(
         lines.some((l) =>
           l.includes(
@@ -999,7 +1043,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(p.reader.u8()).toBe(0); // +42
       expect(p.reader.remaining).toBe(0);
       // greeting(40→43) + 4 login replies + id13 + id85 = 43 + 6*3
-      expect(client.recvSeed).toBe(43 + 6 * 3);
+      expect(client.recvSeed).toBe(43 + 7 * 3);
       expect(
         lines.some((l) => l.includes('ROOM_LIST=single pushed id85 slot=0 sessionId=1 name="Lobby Room"')),
       ).toBe(true);
@@ -1033,7 +1077,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
         expect(p.reader.remaining).toBe(0);
       }
       // greeting + 4 login replies + id13 + 3×id85 = 43 + 8*3
-      expect(client.recvSeed).toBe(43 + 8 * 3);
+      expect(client.recvSeed).toBe(43 + 9 * 3);
       expect(lines.filter((l) => l.includes("ROOM_LIST=multi pushed id85")).length).toBe(3);
       expect(
         lines.some((l) => l.includes('ROOM_LIST=multi pushed id85 slot=2 sessionId=3 name="Arena 2"')),
@@ -2511,7 +2555,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(lines.some((l) => l.includes("client stage 12 → 11 (S→C 156 room leave)"))).toBe(true);
       expect(lines.some((l) => l.includes("client stage 11 → 10 (C→S 12 leave lobby)"))).toBe(true);
       // greeting + 4 login replies + id13 + id85 + id83 + id156 = 43 + 8*3
-      expect(client.recvSeed).toBe(43 + 8 * 3);
+      expect(client.recvSeed).toBe(43 + 9 * 3);
       expect(client.isConnected()).toBe(true);
     } finally {
       client.close();

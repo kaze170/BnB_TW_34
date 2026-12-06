@@ -737,6 +737,25 @@ export function registerLobbyHandlers(
     }
   });
 
+  // C→S 9 = login-state ack (round O, §7.4): the client sends it with a u32
+  // (sub_65CC09(dword_8D275C), an opaque per-server value) right after a
+  // successful S→C 4 login result (sub_5D5042 → sub_5D346B L413563) and after
+  // the S→C 78 lobby-state push (sub_4DB48D L194810) — senders span login and
+  // lobby → ungated absorb, no response evidenced.
+  dispatcher.register(9, "loginState9", (conn, reader) => {
+    try {
+      const v = reader.u32();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 9 loginState9: v=${v}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 9 loginState9: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  });
+
   // C→S 305 = session-click prelude (round N, §13.4): sub_4DE3F0 (L197557)
   // sends 305 [empty] right before the C→S 66 type-1 click whenever the
   // stage is not 14 (config dword_8D1AD0+428 gates the whole sender).

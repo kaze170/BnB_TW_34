@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 137 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 138 tests (crypto vectors + full TCP handshake + id4 login result + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -160,6 +160,15 @@ Configuration (environment variables, see `src/config.ts`):
   selects the shape). The rest are social/shop/game-object packets whose
   triggers our server never pushes (or in-match `109` GO sync), documented
   in the notes with reasons.
+- **login result id4 + C→S 9 absorb** (round O): the login recipe now continues
+  past id51 with the real server's **S→C 4 login result** (`[u8 0][u16 1][u8 0]`
+  + 5-zero tail — §7.4: status ladder, `authFlag≠0` skips the ForbiddenAuthen
+  strings, `count` must match the client's protected session count which TW's
+  `CLoginStage` leaves at 0). The client's success-path ack **C→S 9 `[u32]`**
+  is absorbed (`loginState9`, ungated — the S→C 78 handler is its other
+  sender). Caveats documented in §7.4: bitmask-bit5 clients silently skip the
+  body (no capture settles bit5), bit1 clients overrun the omitted tail byte
+  to 0.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -216,8 +225,11 @@ Configuration (environment variables, see `src/config.ts`):
   semantics** are in §13.3 (round L: `a7` page selector, `a35` gender, `a102`
   visible-flag, `a122` stats panel, …); what remains open is the *entry-push*
   (73↔297) pairing itself, which is still inferred from name + timing.
-- Account credential packet (the accounts table + `verifyAccount` are ready to be wired;
-  login currently records attempts with `ok=true` only).
+- Account credentials on the wire: **none exist** — §7/§7.4 close the login
+  exchange (id0 carries only opaque config u32s; no packet carries a
+  username/password), so `verifyAccount()` in `db.ts` stays an unwired scaffold
+  and login attempts record `ok=true` only. Revisit only if a real-server
+  capture surfaces a credential-bearing packet.
 - **Click/profile pairing**: C→S 66 is absorbed; round L evidenced the answer
   shape (S→C 73 → page dialogs + auto C→S 292, §13.3) but no client-side wait
   times it — if a real-server capture pins the response timing/body, wire a

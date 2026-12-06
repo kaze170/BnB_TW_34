@@ -1,10 +1,11 @@
 /**
  * SQLite persistence (bun:sqlite) — schema + helpers.
  *
- * Scope: protocol-session bookkeeping and an accounts scaffold. The account
- * credentials packet has not been identified yet (post-login flow is not
- * reverse-engineered — see PROTOCOL.md §11), so verifyAccount() is ready to be
- * wired when that packet is mapped.
+ * Scope: protocol-session bookkeeping and an accounts scaffold. The login
+ * exchange carries NO credentials (id0 = opaque config u32s, §7; id4 is the
+ * server→client login result, §7.4), so verifyAccount() has no wire trigger in
+ * the mapped protocol and stays an unwired scaffold — revisit only if a
+ * real-server capture surfaces a credential-bearing packet.
  */
 
 import { Database } from "bun:sqlite";
