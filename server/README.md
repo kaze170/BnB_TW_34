@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 135 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 137 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -149,6 +149,17 @@ Configuration (environment variables, see `src/config.ts`):
   leave). Square's counterpart **C→S 391 `[u8 mode]`** (`sub_5E9A2E`, same
   registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated — the
   tracker never reaches stage 20; reply not evidenced).
+- **census-gap triage + two more absorbs** (round N): diffing
+  [`notes_c2s_census.txt`](notes_c2s_census.txt) (183 C→S ids) against the
+  dispatcher found 146 unhandled ids — characterized in
+  [`notes_census_gaps.txt`](notes_census_gaps.txt). Two fire inside mapped
+  flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
+  prelude `sub_4DE3F0` sends before every type-1 66 session click) and the
+  opposite-direction **C→S 83** `[str,str]`/`[str,str,u8,u8]`
+  (`prepareCmd83`, gate `[12,18]` — prepare-stage command 2995, channel flag
+  selects the shape). The rest are social/shop/game-object packets whose
+  triggers our server never pushes (or in-match `109` GO sync), documented
+  in the notes with reasons.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on

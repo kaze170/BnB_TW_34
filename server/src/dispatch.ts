@@ -737,6 +737,19 @@ export function registerLobbyHandlers(
     }
   });
 
+  // C→S 305 = session-click prelude (round N, §13.4): sub_4DE3F0 (L197557)
+  // sends 305 [empty] right before the C→S 66 type-1 click whenever the
+  // stage is not 14 (config dword_8D1AD0+428 gates the whole sender).
+  // The local row selection (sub_62A6A2) is client-side; no response is
+  // evidenced → absorb-only, ungated like66.
+  dispatcher.register(305, "sessionClick305", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 305 sessionClick305: unexpected ${reader.remaining} byte(s)`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 305 sessionClick305 (empty)`);
+  });
+
   // C→S 292 = profile-visit follow-up (round L, §13.3/§13.4): opening a
   // CUserPageDialog (S→C 73 present≠0 ∧ a7=0) re-sends the viewed user's
   // a11 id string — the single build site sub_598DF5 (L366991) fires it
@@ -866,4 +879,37 @@ export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
   // 104: CAdminPopupDlg row action (lobby room-row admin popup,
   // sub_4E3DBD L202577) [u16 roomNo, u32 sessionId, u8 idx] → lobby only.
   registerAbsorb(dispatcher, 104, [11], (r) => `roomNo=${r.u16()} sessionId=${r.u32()} idx=${r.u8()}`);
+
+  // C→S 83 (opposite-direction id reuse, round N): prepare-stage command
+  // 2995 — CPrepareStage::sub_503F26 case 0xBBB (L228071, also
+  // CPrepareStagePractice L228236), selection-gated (sub_62C6C5) →
+  // sub_502974 picks the builder by channel flag (sub_62132B): flag 43..71
+  // → [str, str] (sub_4FDEBA), flag 78 / our flag=0 else-branch →
+  // [str, str, u8, u8] (sub_4FDDDB/sub_4FF6D0 — dialog name+pwd fields,
+  // first string registry-saved). Pending flag this+2555 matches the
+  // slot-stage family; response not evidenced → absorb-only, gate [12,18].
+  dispatcher.register(
+    83,
+    "prepareCmd83",
+    (conn, reader) => {
+      try {
+        const a = reader.str();
+        const b = reader.str();
+        let extra = "";
+        if (reader.remaining === 2) {
+          extra = ` u8=${reader.u8()} u8=${reader.u8()}`;
+        } else if (reader.remaining !== 0) {
+          throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+        }
+        conn.log.info(`${conn.ip} C→S 83 prepareCmd83: strA="${a}" strB="${b}"${extra}`);
+      } catch (e) {
+        if (e instanceof PayloadError) {
+          conn.log.warn(`${conn.ip} C→S 83 prepareCmd83: malformed (${e.message})`);
+          return;
+        }
+        throw e;
+      }
+    },
+    [12, 18],
+  );
 }

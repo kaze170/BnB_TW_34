@@ -1854,6 +1854,71 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+  test("sessionClick305: empty absorbed before the type-1 66 click, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      // sub_4DE3F0 order: 305 [empty] first, then 66 [str, u8 1, u8 idx]
+      c.sendPacket(305);
+      c.sendPacket(66, (w) => {
+        w.str("Bob");
+        w.u8(1);
+        w.u8(3);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 305 sessionClick305 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes('C→S 66 userQuery66: target="Bob" type=1 idx=3'))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
+      harness.stop();
+    }
+  });
+
+  test("prepareCmd83 at stage12: [str,str] and [str,str,u8,u8] shapes parse, malformed warns", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      await joinSeamRoom(harness, client);
+      // flag=0 channel → sub_4FF6D0 shape [str, str, u8, u8]
+      client.sendPacket(83, (w) => {
+        w.str("RoomA");
+        w.str("pwd");
+        w.u8(1);
+        w.u8(2);
+      });
+      // flag 43..71 channel → sub_4FDEBA shape [str, str]
+      client.sendPacket(83, (w) => {
+        w.str("RoomB");
+        w.str("");
+      });
+      await Bun.sleep(100);
+      expect(
+        lines.some((l) => l.includes('C→S 83 prepareCmd83: strA="RoomA" strB="pwd" u8=1 u8=2')),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes('C→S 83 prepareCmd83: strA="RoomB" strB=""'))).toBe(true);
+      // malformed: one trailing byte after the two strings → warn, kept
+      client.sendPacket(83, (w) => {
+        w.str("X");
+        w.str("Y");
+        w.u8(7);
+      });
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 83 prepareCmd83: malformed"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("roomStateSync73: state array logged, no response", async () => {
     const { lines, log } = captureLog();
     const harness = startHarness({ postLogin: "id13" }, log);

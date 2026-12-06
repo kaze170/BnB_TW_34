@@ -1,0 +1,68 @@
+Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
+=========================================================================
+Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
+dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled.
+Each candidate was characterized from its build site; two fire inside flows
+the reference server already implements and were absorbed this round.
+
+A. ABSORBED THIS ROUND
+----------------------
+- C→S 305 [empty] — sessionClick305, ungated.
+  Sender: CStage::sub_4DE3F0 (L197557, census ×1). Order inside the sender:
+  config gate dword_8D1AD0+428 → row resolve (a3==0xFFFF ? sub_4DB9D0(0)
+  : a3) → sub_62A6A2(dword_8D1814, row) local selection → if stage != 14:
+  send 305 [empty] → this+59=a2 → send 66 [str name, u8 1, u8 row].
+  So every type-1 session click (lobby/chat roster) emits 305+66; our 66
+  absorb made 305 the invisible half. No response evidenced.
+- C→S 83 — prepareCmd83, gate [12,18].
+  Entry: CPrepareStage::sub_503F26 case 0xBBB=2995 (L228071; also
+  CPrepareStagePractice L228236), a3==0 ∧ selection (sub_62C6C5) →
+  sub_502974 (L226934) → channel flag sub_62132B() (= .ssd flag byte):
+    43..71 (sub_62136D) → sub_4FF97B → sub_4FDEBA  [str, str]
+    78     (sub_621351) → sub_4FFC8D → sub_4FDDDB  [str, str, u8, u8]
+    else   (!80 ∧ !81)  → sub_4FF6D0 → sub_4FDDDB  [str, str, u8, u8]
+  All three: registry-save first string (sub_6256AE HKEY), selection-store
+  (sub_62C843, 6 strings), CCreateDlg modal extracts2 strings + 2 ints
+  (sub_4FE910 via fields dword511/519). Pending flag this+2555 (slot-stage
+  family, §13.12). Response NOT evidenced → absorb; if a capture shows the
+  answer (S→C 82 create-result is the natural guess), wire it then.
+  NOTE: opposite-direction id reuse — S→C83 is join-result (§13.9/§13.10),
+  C→S83 is this prepare command; dispatch keys only on direction.
+
+B. NOT ABSORBED — triggers our server never sends
+--------------------------------------------------
+- Profile family (opens only via S→C 73 present≠0, which we never push):
+  65 (sub_598BB3 L366732, MyPage/UserPage region), 68 ×4 (MyPage buttons
+  sub_58D1EB sends 293/68/296 re-id + L182085/L196565/L368766), 293, 291
+  (shop), 296 — round L documented.
+- Social/chat replies (need S→C pushes we don't send):
+  70 ×3 + 71 [u32] — chat processing (sub_4D185E L186415 sends 71+70
+  together), invite dialog S→C24 reply (sub_4EA384 L207821 → 71 [u8]),
+  CSelectUserDlg OK (sub_4F0B87 L212717 → 71 [u32 index]).
+  72 [u8,u8,u8,count×str] + re-id 16 [u8,count×str] (sub_4C2765 L173288,
+  dword_8D1934 instance manager) — chat-instance family.
+  74 [u8,u8] (sub_67698A L560413; 4 callers L355867/L362967/L471361/
+  L476653) — type/record state report on the dword_91D134 table.
+  81 ×2 (L350898 shop-region, L422698), 64-family extras, 300-313 social,
+  338-367 misc — not in mapped flows.
+- Lobby-state replies (need S→C 78/100 pushes we don't send):
+  82 [empty] (sub_4DB48D L194818 — the S→C78 reply), 365 (flag25 branch),
+  9 [u32] (same handler; census missed it — arg-form ctor), 368 ×5
+  (square arrival reply to S→C100).
+- Square (Task M): 392 ×1, 394 ×2 — alongside 391; no flow evidence yet.
+- In-match game logic (left to the game-logic layer):
+  109 ×5 (CGOGameBomb/CGOGameBomber GO sync + sub_51A58A/sub_44BDB6/
+  sub_452B96 [u16,u8,u8,u16(300),…]), 113-159 bulk (13/21-site families =
+  in-game object/animation traffic), 258-387 chat/social/inventory bulk.
+- Unclear, single-site, not reached by mapped flows: 105 [str,u16,u8,str]
+  (sub_488713 L127223 — "ChoosePeriod" dialog, period picker), 106 [empty]
+  (sub_4BB968 L166569, callers unmapped), 65, 71, 74, 81, 100-C→S already
+  handled, 102 has no build site (S→C-only id).
+
+C. OPEN QUESTIONS
+-----------------
+- Does the real server answer prepareCmd83 (pending flag this+2555)?
+- Command 2994 (case 0xBBA → vt+404) — sibling prepare command, sends?
+- 105/106 semantics (period picker / empty ping) — capture needed.
+- 146-unhandled remainder is dominated by in-match/social traffic; re-run
+  this diff after any new flow is mapped.
