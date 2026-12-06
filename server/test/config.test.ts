@@ -3,7 +3,7 @@
  * untested" gap; PROTOCOL.md §10 / server/README knob table).
  *
  * `loadConfig()` reads `process.env` directly, so every test saves and
- * restores the 26 knob keys it touches — order-independent and safe for the
+ * restores the 27 knob keys it touches — order-independent and safe for the
  * shared bun-test process.
  */
 import { describe, expect, test } from "bun:test";
