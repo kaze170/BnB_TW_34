@@ -409,7 +409,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 144 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 152 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and every C→S handler declares the stages its sender can legitimately run in — 75/76 `[11]`, 77 `[11,12]`, 388 `[11]`, 389 `[1]` are enforced (out-of-stage requests are logged and dropped); the entry sequence (314/64/79/297/264/304/11) and C→S 12 stay ungated because their senders span stages we have not fully enumerated (enter runs from login/select-server/exchange/square; 12 has lobby/square/dialog senders). The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
 ---
 
@@ -647,7 +647,7 @@ Dispatch chain (each level re-reads the id from cursor 0): **`CLobbyStage::sub_4
 | **31** | `sub_4E7C49` (VT+224) | `u8 mode` — 1 → practice dialog (or flag34 → `sub_6627D7`); 3 → PC-room dialog (flag64+session); else → `CStage::sub_4DD50A` = `u8 0 + str → message box` | practice/PC-room mode push |
 | **64** | fall-through → `CStage::sub_4BF108` + lobby tail (UI refresh) | `count×{ u32, 16×u8 }` **until stream end** (no count field; loop `cursor < len`) | list fill (0xCC-byte entries, key + 16 u8s) + `CUserMap` display refresh |
 | **70** | `sub_4E3246` | none | close UI (`this+3480`) + session state=0 |
-| **78** | CStage fall-through → `sub_4DB48D` (L194799) | payload applied via `sub_6631B1` → `sub_649EB8` (field layout unmapped) | **lobby-state push**: the client replies **C→S 9 `[u32]`** (when obj+97==0, after `sub_62F001(mgr,1)`) + **C→S 82 `[empty]`**, and C→S 365 if flag25 (round G) |
+| **78** | CStage fall-through → `sub_4DB48D` (L194799) | payload applied via `sub_6631B1` → `sub_649EB8` = `[u32 count, count×(u32 key, str value)]` (layout mapped round T, §13.14) | **lobby-state push**: the client replies **C→S 9 `[u32]`** (when obj+97==0, after `sub_62F001(mgr,1)`) + **C→S 82 `[empty]`**, and C→S 365 if flag25 (round G) |
 | **82** | `sub_4E52D1` | `u8 code`; 0 → `u16 slot, u32 sessionId, u8 A, u8 B, u8 C` via strategy vt+16 (§13.9) | **create-room result**: 1 SameRoomExist, 2 NoEmptySlot, 3 CantCreateRoom, 4 NoAuthority, 5 InvalidGradeCreate, 6 InvalidLucciCreate, 7 InvalidGachaponCreate, 8 DontHaveTMItemCreate, 9 UserRejectCreateSession, 10 InvalidLevelCreate, 11 TournamentAlreadyStarted |
 | **83** | `sub_4E5BAD` | `u8 code`; 0 → `u8 C, u16 slot, u8 B, u8 A` via strategy vt+24 + `sub_4E3FD9` (§13.9) | **join-room result**: 1 WrongPassword, 2 CantJoinRoom, 3 InvalidGrade, 4 InvalidLucci, 5 InvalidGachapon, 6 DontHaveTMItemJoin, 7 UserRejectJoinSession, 8 InvalidLevel |
 | **84** | `sub_4E62D9` (L204560) | `u8 code`; 0 → `u16 slot, u32` (discarded — sessionId comes from the local slot) `, u8 B, u8 A` (→ `sub_62A785`/`sub_62B5CA`; then strategy vt+20 **only if the slot lookup succeeds** — missing slot → no transition, §13.9) | **quick-join result** — pairs with **C→S 77** any mode (§13.11): 2 CantFindEmptyRoom, 3–8 same join errors as 83 (3 InvalidGrade, 4 InvalidLucci, 5 InvalidGachapon, …) |
@@ -834,7 +834,7 @@ S→C 239 pending branch ───────────┤    → member + st
 **Stage directives & lobby-state replies**:
 
 - **S→C 100** `[u16 stage]` (11|20) → `sub_62F96A(mgr, stage)` then reply **C→S 78** (lobby) or **C→S 368** (square).
-- **S→C 78** (payload via `sub_6631B1` → `sub_649EB8`, layout unmapped) → client replies **C→S 9 `[u32]`** (obj+97==0 path) + **C→S 82 `[empty]`** (+ C→S 365 if flag25).
+- **S→C 78** (payload via `sub_6631B1` → `sub_649EB8`, layout mapped round T §13.14: `[u32 count, count×(u32,str)]`) → client replies **C→S 9 `[u32]`** (obj+97==0 path) + **C→S 82 `[empty]`** (+ C→S 365 if flag25).
 - **C→S 78/82/9** are therefore arrival/ack traffic — the reference server logs them (78 additionally vacates) and does not answer 78/82.
 
 **Mode byte (round M)** — `sub_4E86E4`'s `mode = flag61 ? dword_8D1ACC+340 : (a2 ? 2 : 8)`:
@@ -900,8 +900,9 @@ validate + log; handler names `slotStageNN`, no knob).
 
 Malformed shapes (overrun / trailing bytes) warn and keep the connection alive
 (same policy as the 76 parser — an uncaught `PayloadError` would hit
-`Connection.feed`'s catch and drop the socket). 100's mode-3 tail is the one
-deliberate non-strict parse. Server knobs: **none** (absorb-only, no response).
+`Connection.feed`'s catch and drop the socket). All parses are strict,
+including 100's mode-3 tail (byte-exact since round U — the row above).
+Server knobs: **none** (absorb-only, no response).
 
 ### 13.13 CUserMap roster family + invite relay (round R)
 

@@ -128,7 +128,7 @@ Configuration (environment variables, see `src/config.ts`):
   span stages). Shapes: 85/86 carry a prepare-only trailing u32, 87/90 are
   nibble-packed bytes, 93 is the start-game request (grade-gated), 99 is a
   `[u8, u16, count×3×u32]` record push. Malformed input warns without dropping
-  the connection; 100's mode-3 tail stays unmapped (logged as `tail=N`).
+  the connection; 100's mode-3 tail is parsed byte-exact (round U).
 - **strategy-shaped room success** (round K, §13.9/§13.10): **framing fix** —
   the S→C 82/83/84/86 handlers all read a leading `u8 code` before the
   strategy body; the server previously omitted it on 82/83 success (84/86 had
@@ -181,8 +181,8 @@ Configuration (environment variables, see `src/config.ts`):
   the u8 writer, proven by 66's type/idx bytes). The matching **S→C 24
   invite push** is fully mapped (§13.4): ReceiveInvite dialog → accept →
   joinable+sessionId gates (RoomDestroyed) → dialog-path 76 with the invite
-  password, which `join76.ts` already parses. The server does **not** relay 21
-  yet — targeting needs lobby-roster names/sessionIds (open).
+  password, which `join76.ts` already parses. Round R wires the relay behind
+  `ROOM_INVITE=relay` (21 → 24 to the minted-name target, §13.13).
 - **keepalive absorb + census blind spot** (round Q): **C→S 13 heartbeat** is
   absorbed (`heartbeat13`, ungated) — the client's main loop fires it every
   5 s (`0x1388`, `sub_62F94D` from `CMainSystem::sub_6301DB` + WndProc
@@ -273,9 +273,10 @@ Configuration (environment variables, see `src/config.ts`):
   `LOBBY_ROSTER=page` + `ROOM_INVITE=relay` (§13.13), but three gaps remain —
   (a) the sibling fills are unmapped: S→C 3 (group2, fetch C→S 79, content
   unknown), S→C 240 (group3, fetch trigger unknown), S→C 256 (session-keyed,
-  TW no-op while the session list is 0); (b) no evidenced trigger for a
-  roster *refresh* when presence changes (the reference server replies to the
-  64 fetch only); (c) a client with config(30) on parses an extra str in
+  TW no-op while the session list is 0); (b) the *real* server's roster-refresh
+  trigger is still unevidenced — the reference server ships its own behind
+  `LOBBY_ROSTER=push` (bare S→C 316 on stage-11 set changes, round S);
+  (c) a client with config(30) on parses an extra str in
   every entry — needs a real-client capture. Round Q's registrar dead-ends
   (`sub_4DC534` no callers, `sub_4DC567` = known S→C 237 state fill) are
   recorded in `notes_census_gaps.txt`.
@@ -284,16 +285,18 @@ Configuration (environment variables, see `src/config.ts`):
   (6 = session-list upload reply to S→C 7; 22 = `[u8,str]` instance-manager
   family, 9 senders; 43 = CQuestWnd quest action pairing S→C 78; 45 =
   find-password dialog; 4 = login-dialog dual-string submit; 3/5/7/8/20/29/
-  32/34/35/36/37/44 decoded or region-tagged). Only **13** (heartbeat) fires
-  in an evidenced flow and is absorbed; the rest have no TW-flow trigger.
+  32/34/35/36/37/44 decoded or region-tagged). Only **13** (heartbeat) and the
+  crash-upload pair **7/8** (round V) fire in evidenced flows and are
+  absorbed; the rest have no TW-flow trigger.
   UDP-side ids 2/4/7/8/9/10/11 on `CSendPacketUDP` are the separate game
   transport — out of scope.
 - **Room feature gaps**: the **87** full-update variant (no distinct evidenced
   trigger — 85 covers full updates), the remaining **88** mask bits (name /
   password / locked — no evidenced server trigger in the mapped flows; only member
   count `0x004` fires),
-  S→C 78/100 pushes (their client-side effects are mapped in §13.11 but no server
-  flow needs them yet), and per-room member kick/owner rules (membership is a plain
+  the **S→C 100** stage push (its client-side effects are mapped in §13.11 but no
+  server flow needs it yet; S→C 78 now ships behind `LOBBY_STATE=id78`, round T),
+  and per-room member kick/owner rules (membership is a plain
   set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
   mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*
   still needs a real-server capture (no room-side type field exists on the wire).
@@ -316,5 +319,5 @@ Configuration (environment variables, see `src/config.ts`):
   knob for it (and decide whether 292 needs a reply).
 - **Slot-stage responses**: C→S 85–104 are absorbed (§13.12), but no client
   wait evidences what the reference server answers (start-game 93, slot
-  setters 85–92, …) — a real-server capture would settle it. C→S 100's
-  mode-3 tail (`sub_5C8912` records) is logged, not parsed.
+  setters 85–92, …) — a real-server capture would settle it. (C→S 100's
+  mode-3 tail is parsed byte-exact since round U.)
