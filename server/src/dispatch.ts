@@ -38,6 +38,7 @@ import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
+import { parseCreate75 } from "./protocol/create75.ts";
 
 export type PacketHandler = (conn: Connection, reader: PayloadReader, raw: Uint8Array) => void;
 
@@ -223,50 +224,95 @@ export function registerLobbyHandlers(
   });
   logOnly(299, "lobbyFlag299"); // mode predicates !sub_62138C ∧ sub_62136D
   // --- room ops (PROTOCOL.md §13.8/§13.9/§13.10) ---
-  // 75 = create room. Layouts differ per strategy sender (§13.10); the
-  // success|fail modes parse the Normal shape (SERVER_LIST=self, flag=0):
-  //   str name, str #2 (likely password), u8 a4, u8 count, count×u8, u8 a5, u32
-  // (count == loop length: sub_4F3384 emits one byte per session).
+  // 75 = create room — five per-strategy shapes (§13.10), detected adaptively
+  // by exact consumption (protocol/create75.ts, notes_strategy_75_83.txt):
+  // normal / mission / tournament / ladder / exchange(main|else). The
+  // strategy is stored on the room and selects the82/83/84/86 layouts.
   dispatcher.register(
     75,
     "roomCreate75",
-    (conn, reader) => {
+    (conn, reader, raw) => {
       if (roomCreate === "none") {
         conn.log.info(`${conn.ip} C→S 75 roomCreate75 (raw, ${reader.remaining} byte(s) left)`);
         return;
       }
-      const name = reader.str();
-      const password = reader.str();
-      const a4 = reader.u8();
-      const count = reader.u8();
-      const modes: number[] = [];
-      for (let i = 0; i < count; i++) modes.push(reader.u8());
-      const a5 = reader.u8();
-      const tail = reader.u32();
-      conn.log.info(
-        `${conn.ip} C→S 75 roomCreate75: name="${name}" passwordLen=${password.length} a4=${a4} ` +
-          `sessions=${count} modes=[${modes.join(",")}] a5=${a5} tail=${tail}`,
-      );
+      const create = parseCreate75(raw);
+      if (!create) {
+        conn.log.warn(
+          `${conn.ip} C→S 75 roomCreate75: unrecognized shape (${raw.length - 2} byte(s) payload) — ignored`,
+        );
+        return;
+      }
+      const { strategy, name, password, count, modes, a4, a5, tail, exchangeFlag, item } = create;
+      if (strategy === "exchange") {
+        conn.log.info(
+          `${conn.ip} C→S 75 roomCreate75 (exchange flag=${exchangeFlag}): name="${name}" ` +
+            `passwordLen=${password.length} sessions=${count} modes=[${modes.join(",")}]` +
+            (item >= 0 ? ` item=${item}` : ""),
+        );
+      } else if (strategy === "tournament") {
+        conn.log.info(
+          `${conn.ip} C→S 75 roomCreate75 (tournament): name="${name}" passwordLen=${password.length} ` +
+            `a4=${a4} sessions=${count} modes=[${modes.join(",")}] tail=${tail}`,
+        );
+      } else if (strategy === "ladder") {
+        conn.log.info(
+          `${conn.ip} C→S 75 roomCreate75 (ladder): name="${name}" passwordLen=${password.length} ` +
+            `a4=${a4} sessions=${count} modes=[${modes.join(",")}] tail=${tail}`,
+        );
+      } else {
+        conn.log.info(
+          `${conn.ip} C→S 75 roomCreate75 (${strategy}): name="${name}" passwordLen=${password.length} a4=${a4} ` +
+            `sessions=${count} modes=[${modes.join(",")}] a5=${a5} tail=${tail}`,
+        );
+      }
       if (roomCreate === "success") {
-        // S→C 82 code0 → Normal strategy vt+16: u16 slot, u32 sessionId, u8 A, u8 B, u8 C (§13.9/§13.10).
         // Slot + sessionId come from the registry (lowest free slot, monotonic id).
-        const room = rooms.create(name, password);
+        // Every success reply carries the leading u8 code=0 the shared handler
+        // reads first (sub_4E52D1 → strategy vt+16; round-K framing fix,
+        // notes_strategy_75_83.txt §A) — then the per-strategy body (§13.10).
+        const room = rooms.create(name, password, strategy, exchangeFlag);
         if (!room) {
           conn.sendPacket(82, (w) => w.u8(2)); // vector full → NoEmptySlot
           conn.log.info(`${conn.ip} ROOM_CREATE=success rejected: slot vector full (sendSeed=${conn.sendSeed})`);
           return;
         }
-        conn.sendPacket(82, (w) => {
-          w.u16(room.slot); // slot index (registry)
-          w.u32(room.sessionId);
-          w.u8(0); // A → sub_62B5CA
-          w.u8(0); // B → sub_62A785
-          w.u8(0); // C → sub_62A5B7
-        });
+        if (strategy === "exchange") {
+          // Exchange vt+16 sub_4F0C5D: u8 flag, u16 slot, u32 sessionId —
+          // flag ≠ 0 → stage 16 (CChattingStage), == 0 → stage 17.
+          conn.sendPacket(82, (w) => {
+            w.u8(0); // code
+            w.u8(exchangeFlag); // stage selector (echo of the create flag)
+            w.u16(room.slot);
+            w.u32(room.sessionId);
+          });
+          conn.setClientStage(exchangeFlag !== 0 ? 16 : 17, "S→C 82 create success (exchange)");
+        } else if (strategy === "ladder" || strategy === "mission" || strategy === "tournament") {
+          // Ladder/Mission/Tournament vt+16 (sub_4F15CF / sub_4F2233 /
+          // sub_4F3ED2): u16 slot, u32 sessionId, u8 A — 62A785 := 0 locally.
+          conn.sendPacket(82, (w) => {
+            w.u8(0); // code
+            w.u16(room.slot);
+            w.u32(room.sessionId);
+            w.u8(0); // A → sub_62B5CA
+          });
+          conn.setClientStage(12, "S→C 82 create success");
+        } else {
+          // Normal vt+16 sub_4F2EA6: u16 slot, u32 sessionId, u8 A, u8 B, u8 C.
+          conn.sendPacket(82, (w) => {
+            w.u8(0); // code
+            w.u16(room.slot); // slot index (registry)
+            w.u32(room.sessionId);
+            w.u8(0); // A → sub_62B5CA
+            w.u8(0); // B → sub_62A785
+            w.u8(0); // C → sub_62A5B7
+          });
+          conn.setClientStage(12, "S→C 82 create success"); // vt+16 → sub_62F96A(…,12)
+        }
         conn.log.info(
-          `${conn.ip} ROOM_CREATE=success pushed slot=${room.slot} sessionId=${room.sessionId} (sendSeed=${conn.sendSeed})`,
+          `${conn.ip} ROOM_CREATE=success pushed slot=${room.slot} sessionId=${room.sessionId} ` +
+            `strategy=${strategy} (sendSeed=${conn.sendSeed})`,
         );
-        conn.setClientStage(12, "S→C 82 create success"); // Normal vt+16 → sub_62F96A(…,12)
         room.members.add(conn);
         conn.inRoomSlot = room.slot;
         notifier.created(room, conn); // id85 full update to remaining lobby peers
@@ -320,17 +366,60 @@ export function registerLobbyHandlers(
           );
           return;
         }
-        // S→C 83 code0 → strategy vt+24: u8 C, u16 slot, u8 B, u8 A (§13.9).
-        // The slot lookup in sub_4E3FD9 is best-effort, so zeros are valid and
-        // the client still transitions to stage 12.
-        conn.sendPacket(83, (w) => {
-          w.u8(0); // C → sub_62A5B7
-          w.u16(room.slot); // slot index (registry)
-          w.u8(0); // B → sub_62A785 (room type)
-          w.u8(0); // A → sub_62B5CA
-        });
-        conn.log.info(`${conn.ip} ROOM_JOIN=success pushed slot=${room.slot} (sendSeed=${conn.sendSeed})`);
-        conn.setClientStage(12, "S→C 83 join success"); // Normal vt+24 → sub_62F96A(…,12)
+        // S→C 83 success (round K): shared handler sub_4E5BAD reads the
+        // leading u8 code first (framing fix, notes_strategy_75_83.txt §A),
+        // then the strategy's vt+24 body + the sub_4E3FD9 tail (u16 slot,
+        // u8 B, u8 A — best-effort lookup, zeros are valid). The body shape
+        // follows the joining client's strategy (§13.9):
+        //   - dialogExchange / inviteExchange are definitive Exchange signals
+        //     (mode-128 builders) → flag echoed (≠0 → stage 16, ==0 → 17);
+        //   - plain dialog → the room's create strategy (channels segregate;
+        //     SERVER_LIST=self serves Normal only).
+        const exFlag =
+          join.shape === "dialogExchange"
+            ? 1
+            : join.shape === "inviteExchange"
+              ? 0
+              : room.strategy === "exchange"
+                ? room.exchangeFlag
+                : -1;
+        if (exFlag >= 0) {
+          // Exchange vt+24 sub_4F0B66: reads u8 (stage selector) + tail.
+          conn.sendPacket(83, (w) => {
+            w.u8(0); // code
+            w.u8(exFlag); // ≠0 → stage 16 (CChattingStage), ==0 → stage 17
+            w.u16(room.slot);
+            w.u8(0); // B → sub_62A785
+            w.u8(0); // A → sub_62B5CA
+          });
+          conn.setClientStage(exFlag !== 0 ? 16 : 17, "S→C 83 join success (exchange)");
+        } else if (room.strategy === "ladder" || room.strategy === "tournament") {
+          // Ladder/Tournament vt+24 (sub_4F15BF / sub_4F3EC2) read NOTHING —
+          // the wire body is just the sub_4E3FD9 tail.
+          conn.sendPacket(83, (w) => {
+            w.u8(0); // code
+            w.u16(room.slot); // tail: slot index (registry)
+            w.u8(0); // B → sub_62A785
+            w.u8(0); // A → sub_62B5CA
+          });
+          conn.setClientStage(12, "S→C 83 join success");
+        } else {
+          // Normal / Mission vt+24 read u8 C (sub_4F2C4B / sub_4F220B →
+          // sub_62A5B7) + tail.
+          conn.sendPacket(83, (w) => {
+            w.u8(0); // code
+            w.u8(0); // C → sub_62A5B7
+            w.u16(room.slot); // slot index (registry)
+            w.u8(0); // B → sub_62A785 (room type)
+            w.u8(0); // A → sub_62B5CA
+          });
+          conn.setClientStage(12, "S→C 83 join success"); // vt+24 → sub_62F96A(…,12)
+        }
+        conn.log.info(
+          `${conn.ip} ROOM_JOIN=success pushed slot=${room.slot} strategy=${room.strategy} ` +
+            (exFlag >= 0 ? `exchangeFlag=${exFlag} ` : "") +
+            `(sendSeed=${conn.sendSeed})`,
+        );
         room.members.add(conn);
         conn.inRoomSlot = room.slot;
         // Stage first, then broadcast: the joiner is already stage 12, so the
@@ -391,7 +480,12 @@ export function registerLobbyHandlers(
         conn.log.info(
           `${conn.ip} ROOM_QUICKJOIN=success pushed 84 slot=${room.slot} sessionId=${room.sessionId} mode=${mode} (sendSeed=${conn.sendSeed})`,
         );
-        conn.setClientStage(12, "S→C 84 quick-join success"); // vt+20 → sub_62F96A(12)
+        // vt+20 stage is strategy-side: Exchange sub_4F0B56 → 16, everyone
+        // else → 12 (§13.10) — mirror the target room's strategy.
+        conn.setClientStage(
+          room.strategy === "exchange" ? 16 : 12,
+          "S→C 84 quick-join success",
+        );
         room.members.add(conn);
         conn.inRoomSlot = room.slot;
         notifier.membersChanged(room);
@@ -460,11 +554,14 @@ export function registerLobbyHandlers(
         conn.log.info(`${conn.ip} ROOM_DETAIL=${roomDetail} pushed 86 [u8 0] (sendSeed=${conn.sendSeed})`);
         return;
       }
-      // S→C 86 code≠0 → vt+28 body (sub_4F319F): 8 seats then trailing u32.
+      // S→C 86 code≠0 → strategy vt+28 body: Normal sub_4F319F loops 8
+      // seats, Exchange sub_4F0EB2 loops 12 (notes_strategy_75_83.txt §H) —
+      // then the shared trailing u32 → sub_49472F.
+      const seatCount = room.strategy === "exchange" ? 12 : 8;
       conn.sendPacket(86, (w) => {
         w.u8(1); // ≠0 → strategy reads the body (the code value itself is unused)
         const members = [...room.members]; // insertion order = seat order
-        for (let seat = 0; seat < 8; seat++) {
+        for (let seat = 0; seat < seatCount; seat++) {
           const member = members[seat];
           if (member === undefined) {
             w.u8(0); // empty seat — nothing follows

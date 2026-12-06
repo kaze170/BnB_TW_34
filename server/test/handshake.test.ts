@@ -417,7 +417,7 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
     return { harness, client };
   }
 
-  test("ROOM_JOIN=success: C→S 76 is parsed and answered with 83 [u8 0, u16 0, u8 0, u8 0]", async () => {
+  test("ROOM_JOIN=success: C→S 76 is parsed and answered with 83 [u8 0 code, u8 0 C, u16 0, u8 0, u8 0]", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
     try {
@@ -433,6 +433,7 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const p = await client.nextPacket();
       expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0); // code (round-K fix: sub_4E5BAD reads it first)
       expect(p.reader.u8()).toBe(0); // C → sub_62A5B7
       expect(p.reader.u16()).toBe(0); // slot index (registry)
       expect(p.reader.u8()).toBe(0); // B → sub_62A785
@@ -492,11 +493,14 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const p = await client.nextPacket();
       expect(p.id).toBe(83);
-      expect(p.reader.u8()).toBe(0);
-      expect(p.reader.u16()).toBe(0);
-      expect(p.reader.u8()).toBe(0);
-      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u8()).toBe(1); // Exchange vt+24 flag ≠ 0 → stage 16
+      expect(p.reader.u16()).toBe(0); // slot
+      expect(p.reader.u8()).toBe(0); // B → sub_62A785
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
       expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 16 (S→C 83 join success (exchange))"))).toBe(true);
       expect(
         lines.some((l) =>
           l.includes("C→S 76 roomJoin76 (dialogExchange): roomNo=0 sessionId=0xabcd passwordLen=2 sessions=1 modes=[12]"),
@@ -526,11 +530,14 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const p = await client.nextPacket();
       expect(p.id).toBe(83);
-      expect(p.reader.u8()).toBe(0);
-      expect(p.reader.u16()).toBe(0);
-      expect(p.reader.u8()).toBe(0);
-      expect(p.reader.u8()).toBe(0);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u8()).toBe(0); // Exchange vt+24 flag == 0 → stage 17
+      expect(p.reader.u16()).toBe(0); // slot
+      expect(p.reader.u8()).toBe(0); // B → sub_62A785
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
       expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 17 (S→C 83 join success (exchange))"))).toBe(true);
       expect(
         lines.some((l) =>
           l.includes("C→S 76 roomJoin76 (inviteExchange): roomNo=0 sessionId=0x55 passwordLen=0 sessions=1 modes=[12]"),
@@ -625,6 +632,7 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const created = await a.nextPacket();
       expect(created.id).toBe(82);
+      expect(created.reader.u8()).toBe(0); // code (round-K fix)
       expect(created.reader.u16()).toBe(0); // slot (registry)
       expect(created.reader.u32()).toBe(1); // sessionId (registry)
       expect(created.reader.u8()).toBe(0); // A
@@ -666,7 +674,8 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
       });
       const ok = await b.nextPacket();
       expect(ok.id).toBe(83);
-      expect(ok.reader.u8()).toBe(0);
+      expect(ok.reader.u8()).toBe(0); // code
+      expect(ok.reader.u8()).toBe(0); // C → sub_62A5B7
       expect(ok.reader.u16()).toBe(0); // slot
       expect(ok.reader.u8()).toBe(0);
       expect(ok.reader.u8()).toBe(0);
@@ -769,13 +778,14 @@ describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
     });
   }
 
-  test("ROOM_CREATE=success: Normal-layout75 is parsed and answered with 82 [u16 0, u32 1, u8 0×3]", async () => {
+  test("ROOM_CREATE=success: Normal-layout75 is parsed and answered with 82 [u8 0 code, u16 0, u32 1, u8 0×3]", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby({ roomCreate: "success" }, log);
     try {
       sendCreate(client);
       const p = await client.nextPacket();
       expect(p.id).toBe(82);
+      expect(p.reader.u8()).toBe(0); // code (round-K fix: sub_4E52D1 reads it first)
       expect(p.reader.u16()).toBe(0); // slot
       expect(p.reader.u32()).toBe(1); // sessionId
       expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
@@ -786,7 +796,9 @@ describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
       expect(client.recvSeed).toBe(43 + 6 * 3);
       expect(
         lines.some((l) =>
-          l.includes('C→S 75 roomCreate75: name="Room1" passwordLen=2 a4=1 sessions=0 modes=[] a5=5 tail=1'),
+          l.includes(
+            'C→S 75 roomCreate75 (normal): name="Room1" passwordLen=2 a4=1 sessions=0 modes=[] a5=5 tail=1',
+          ),
         ),
       ).toBe(true);
       expect(lines.some((l) => l.includes("ROOM_CREATE=success pushed"))).toBe(true);
@@ -822,6 +834,7 @@ describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
       sendCreate(client);
       const first = await client.nextPacket();
       expect(first.id).toBe(82);
+      expect(first.reader.u8()).toBe(0); // code
       expect(first.reader.u16()).toBe(0);
       expect(first.reader.u32()).toBe(1);
       expect(first.reader.u8()).toBe(0); // A
@@ -840,6 +853,7 @@ describe("ROOM_CREATE + id0 timeout (PROTOCOL.md §13.10/§10)", () => {
       sendCreate(client);
       const second = await client.nextPacket();
       expect(second.id).toBe(82);
+      expect(second.reader.u8()).toBe(0); // code
       expect(second.reader.u16()).toBe(0); // slot reused after delete
       expect(second.reader.u32()).toBe(2); // monotonic sessionId
       expect(second.reader.u8()).toBe(0);
@@ -1091,6 +1105,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       sendCreate(a);
       const created = await a.nextPacket();
       expect(created.id).toBe(82);
+      expect(created.reader.u8()).toBe(0); // code
       expect(created.reader.u16()).toBe(0); // slot
       expect(created.reader.u32()).toBe(1); // sessionId
       expect(created.reader.u8()).toBe(0);
@@ -1151,6 +1166,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       sendCreate(a);
       const created = await a.nextPacket();
       expect(created.id).toBe(82);
+      expect(created.reader.u8()).toBe(0); // code
       expect(created.reader.u16()).toBe(1); // slot 0 seeded → new room at 1
       expect(created.reader.u32()).toBe(2);
       expect(created.reader.u8()).toBe(0);
@@ -2042,6 +2058,263 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     }
   });
 
+
+  // — round K: strategy-shaped room-success payloads (§13.9/§13.10) ————————
+  // Every82/83 success now carries the leading u8 code the shared handler
+  // reads first (round-K framing fix), then the per-strategy body.
+
+  test("ROOM_CREATE strategy shapes: ladder/mission/tournament → 3-field 82", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomCreate: "success", roomLeave: "id156" }, log);
+    try {
+      // ladder: str, str, u8 a4, u8 count, modes, u32 (unconstrained tail)
+      client.sendPacket(75, (w) => {
+        w.str("Lad");
+        w.str("");
+        w.u8(3);
+        w.u8(0);
+        w.u32(7);
+      });
+      let p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u16()).toBe(0); // slot
+      expect(p.reader.u32()).toBe(1); // sessionId
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA (62A785 := 0 locally)
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes('roomCreate75 (ladder): name="Lad" passwordLen=0 a4=3 sessions=0 modes=[] tail=7'))).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 12 (S→C 82 create success)"))).toBe(true);
+      // leave → stage 11 (creator was the only member → room deleted)
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      expect((await client.nextPacket()).id).toBe(156);
+      // mission: const u8 0 + u32 0 tail (normal parse fails its u32==1 check)
+      client.sendPacket(75, (w) => {
+        w.str("Mis");
+        w.str("");
+        w.u8(2);
+        w.u8(0);
+        w.u8(0);
+        w.u32(0);
+      });
+      p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u16()).toBe(0);
+      expect(p.reader.u32()).toBe(2); // monotonic sessionId
+      expect(p.reader.u8()).toBe(0); // A
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes('roomCreate75 (mission): name="Mis" passwordLen=0 a4=2 sessions=0 modes=[] a5=0 tail=0'))).toBe(true);
+      client.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(0);
+      });
+      expect((await client.nextPacket()).id).toBe(156);
+      // tournament: const u8 1 after pwd + u32 0 (no a5 byte)
+      client.sendPacket(75, (w) => {
+        w.str("Tour");
+        w.str("");
+        w.u8(1);
+        w.u8(0);
+        w.u32(0);
+      });
+      p = await client.nextPacket();
+      expect(p.id).toBe(82);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u16()).toBe(0);
+      expect(p.reader.u32()).toBe(3);
+      expect(p.reader.u8()).toBe(0); // A
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes('roomCreate75 (tournament): name="Tour" passwordLen=0 a4=1 sessions=0 modes=[] tail=0'))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_CREATE exchange shapes: flag-led 82 → stage 16 (main) / 17 (else)", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13", roomCreate: "success" }, log);
+    let a: ClientSim | null = null;
+    let b: ClientSim | null = null;
+    try {
+      // A — main: u8 1 flag, name, pwd, count, modes, item byte (sub_4F0D01)
+      const loginA = await login([0, 0, 0, 0], {}, log, harness);
+      a = loginA.client;
+      expect((await a.nextPacket()).id).toBe(13);
+      a.sendPacket(314);
+      a.sendPacket(64, (w) => w.u16(0));
+      a.sendPacket(297);
+      a.sendPacket(75, (w) => {
+        w.u8(1);
+        w.str("ExA");
+        w.str("");
+        w.u8(0);
+        w.u8(7); // item = strategy+12
+      });
+      const pa = await a.nextPacket();
+      expect(pa.id).toBe(82);
+      expect(pa.reader.u8()).toBe(0); // code
+      expect(pa.reader.u8()).toBe(1); // flag ≠ 0 → stage 16 (sub_4F0C5D)
+      expect(pa.reader.u16()).toBe(0); // slot
+      expect(pa.reader.u32()).toBe(1); // sessionId
+      expect(pa.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) =>
+          l.includes('roomCreate75 (exchange flag=1): name="ExA" passwordLen=0 sessions=0 modes=[] item=7'),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 16 (S→C 82 create success (exchange))"))).toBe(true);
+      // B — else: u8 0 flag, ONE str (no password), count, modes (no tail)
+      const loginB = await login([0, 0, 0, 0], {}, log, harness);
+      b = loginB.client;
+      expect((await b.nextPacket()).id).toBe(13);
+      b.sendPacket(314);
+      b.sendPacket(64, (w) => w.u16(0));
+      b.sendPacket(297);
+      b.sendPacket(75, (w) => {
+        w.u8(0);
+        w.str("ExB");
+        w.u8(0);
+      });
+      const pb = await b.nextPacket();
+      expect(pb.id).toBe(82);
+      expect(pb.reader.u8()).toBe(0); // code
+      expect(pb.reader.u8()).toBe(0); // flag == 0 → stage 17
+      expect(pb.reader.u16()).toBe(1); // slot 0 held by A's room
+      expect(pb.reader.u32()).toBe(2); // monotonic sessionId
+      expect(pb.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes('roomCreate75 (exchange flag=0): name="ExB" passwordLen=0 sessions=0 modes=[]')),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 17 (S→C 82 create success (exchange))"))).toBe(true);
+      expect(a.isConnected()).toBe(true);
+      expect(b.isConnected()).toBe(true);
+    } finally {
+      a?.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN ladder room → tail-only 83 (vt+24 reads nothing)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      const ladder = harness.rooms.create("Lad", "", "ladder");
+      expect(ladder?.strategy).toBe("ladder");
+      client.sendPacket(76, (w) => {
+        w.u16(ladder!.slot);
+        w.u32(ladder!.sessionId);
+        w.str("");
+        w.u8(0);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u16()).toBe(0); // sub_4E3FD9 tail starts here — no C byte
+      expect(p.reader.u8()).toBe(0); // B → sub_62A785
+      expect(p.reader.u8()).toBe(0); // A → sub_62B5CA
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=success pushed slot=0 strategy=ladder"))).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 12 (S→C 83 join success)"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_JOIN exchange room via plain dialog → create flag echoed, stage 16", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      const room = harness.rooms.create("Ex", "", "exchange", 1);
+      expect(room?.strategy).toBe("exchange");
+      client.sendPacket(76, (w) => {
+        w.u16(room!.slot);
+        w.u32(room!.sessionId);
+        w.str("");
+        w.u8(0);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      expect(p.reader.u8()).toBe(0); // code
+      expect(p.reader.u8()).toBe(1); // room's create flag → stage 16
+      expect(p.reader.u16()).toBe(0); // slot
+      expect(p.reader.u8()).toBe(0); // B
+      expect(p.reader.u8()).toBe(0); // A
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_JOIN=success pushed slot=0 strategy=exchange exchangeFlag=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("client stage 11 → 16 (S→C 83 join success (exchange))"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_QUICKJOIN into an exchange room → 84 body unchanged, stage 16", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomQuickJoin: "success" }, log);
+    try {
+      const room = harness.rooms.create("Ex", "", "exchange", 1);
+      expect(room).not.toBeNull();
+      client.sendPacket(77, (w) => {
+        w.u8(0); // session count
+        w.u8(8); // AutoJoin NM
+      });
+      const r = await client.nextPacket();
+      expect(r.id).toBe(84);
+      expect(r.reader.u8()).toBe(0); // code — shared handler body for all strategies
+      expect(r.reader.u16()).toBe(0); // slot
+      expect(r.reader.u32()).toBe(1); // sessionId (discarded client-side)
+      expect(r.reader.u8()).toBe(0); // B → sub_62A785
+      expect(r.reader.u8()).toBe(0); // A → sub_62B5CA
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 16 (S→C 84 quick-join success)"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_DETAIL exchange room → id86 with 12 seats (sub_4F0EB2) vs Normal 8", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomDetail: "success" }, log);
+    try {
+      const room = harness.rooms.create("Ex", "", "exchange", 1);
+      client.sendPacket(67, (w) => {
+        w.u16(room!.slot);
+        w.u32(room!.sessionId);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(86);
+      expect(p.reader.u8()).toBe(1); // code ≠ 0 → vt+28 body
+      for (let seat = 0; seat < 12; seat++) expect(p.reader.u8()).toBe(0); // 12 empty seats
+      expect(p.reader.u32()).toBe(0); // trailing u32 → sub_49472F
+      expect(p.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("ROOM_DETAIL=success pushed 86 slot=0 members=0"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("full loop: entry → id85 → join76 →83 →12 → leave77+156 →11 → leave12 →10", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby(
@@ -2063,6 +2336,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       });
       const joined = await client.nextPacket();
       expect(joined.id).toBe(83);
+      expect(joined.reader.u8()).toBe(0); // code (round-K fix)
       expect(joined.reader.u8()).toBe(0); // C
       expect(joined.reader.u16()).toBe(0); // slot
       expect(joined.reader.u8()).toBe(0); // B

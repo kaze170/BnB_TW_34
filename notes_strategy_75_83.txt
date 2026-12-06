@@ -1,0 +1,116 @@
+Task K extraction — room-success framing + per-strategy 75/82/83 layouts
+========================================================================
+(round K; complements PROTOCOL §13.9/§13.10 — dumps verified in CA.exe.c)
+
+A. FRAMING BUG FOUND — handlers read `u8 code` BEFORE the strategy body
+-----------------------------------------------------------------------
+Dispatch CLobbyStage::sub_4EC5C2 (L209304) reads the u16 id from the payload
+reader (frame slot a2[27] = byte+108), then hands the SAME reader to the id
+handler. Every success handler then reads one more byte = code:
+
+  82 sub_4E52D1 (L203738): switch (sub_7228C0(*(a2+112)))  // u8 code
+      case 0 -> strategy vt+16(reader)          [frame+112 aliases the reader]
+  83 sub_4E5BAD: v4 = sub_7228C0(*(a2+108))     // SAME slot as the id reader!
+      switch (v4) { case 0: vt+24(reader); sub_4E3FD9(reader); }
+  84 sub_4E62D9 (L204560): switch (sub_7228C0(*(a2+120)))
+      case 0: u16 slot, u32 (discarded), u8 B, u8 A  -> vt+20 if slot found
+  86 sub_4E51B3: u8 code; 0 -> NotValidRoomInfo, !=0 -> vt+28 body
+
+sub_7228C0 = read one payload byte (with S->C unmask when cursor-flag in 1..3).
+
+=> success wire = [u8 code=0][strategy body]; fail = [u8 code!=0] only.
+   The reference server's 82/83 success replies OMITTED the leading code
+   (84 and 86 had it). Effect: the client read the slot's LOW byte as code —
+   slot 0 worked by coincidence (code=0, and the shifted fields all landed on
+   0), slot >= 1 showed an error box / stored a wrong slot. Round-K fix:
+   prepend u8 0 to 82/83 success; tests updated.
+
+B. 82 create-success bodies — vt+16 readers (AFTER the shared code byte)
+------------------------------------------------------------------------
+  Normal     sub_4F2EA6 (L214489): u16 slot, u32 sessionId,
+             u8 A -> sub_62B5CA, u8 B -> sub_62A785 (15 = special),
+             u8 C -> sub_62A5B7                                    -> stage 12
+  Ladder     sub_4F15CF (L213228): u16 slot, u32 sessionId,
+             u8 A -> sub_62B5CA; 62A785 := 0 locally               -> stage 12
+  Mission    sub_4F2233: identical to Ladder                       -> stage 12
+  Tournament sub_4F3ED2: identical to Ladder                       -> stage 12
+  Exchange   sub_4F0C5D: u8 flag, u16 slot, u32 sessionId;
+             62B5CA := 0, 62A785 := 0;
+             flag != 0 -> 62B5E0 := sub_4E393E(slot), stage 16
+             flag == 0 -> 62B5E0 := 1,          stage 17
+
+C. 83 join-success bodies — vt+24 + shared tail sub_4E3FD9
+-----------------------------------------------------------
+sub_4E3FD9 (L202677, runs for EVERY strategy): u16 slot, u8 B -> 62A785,
+u8 A -> 62B5CA; slot lookup best-effort (missing slot still transitions).
+
+  Normal/Mission: [u8 C -> 62A5B7] + tail      (Mission: sub_4F220B reads u8)
+  Ladder/Tournament: tail only                 (sub_4F15BF / sub_4F3EC2: ret,
+                                                no reads)
+  Exchange: [u8 flag] + tail                   (sub_4F0B66: flag != 0 -> stage
+                                                16, else 17 — value not stored)
+
+D. 84 quick-join — shared handler body for all strategies
+----------------------------------------------------------
+[code=0][u16 slot][u32 discarded][u8 B][u8 A]; vt+20 runs only when the slot
+lookup succeeds. vt+20 stages: Normal/Ladder/Mission/Tournament -> 12,
+Exchange sub_4F0B56 -> 16 (no reads).
+
+E. C->S 75 create shapes (write order; A40=u8, AD0=str, A80=u32)
+--------------------------------------------------------------------------
+  Normal     sub_4F3409 (L214689): str name, str pwd, u8 a4, u8 count,
+             count x u8 modes, u8 a5, u32 (= sub_438F32(vector) = SIZE = 1,
+             always — sub_4F2E11 pushes exactly one element)         [u32 == 1]
+  Ladder     sub_4F165D (L213254): str name, str pwd, u8 a4, u8 count,
+             count x u8 modes, u32 (= sub_50B00C(8D18A8), state value)
+  Mission    sub_4F22C1 (L213873): str name, str pwd, u8 a4, u8 count,
+             count x u8 modes, u8 0, u32 0                           [consts]
+  Tournament sub_4F3F60 (L215241): str name ("TournamentRoom" default),
+             str pwd, u8 1, u8 count, count x u8 modes, u32 0        [consts]
+  Exchange   sub_4F0D01 (L212785):
+             main (a4 = (v14[119] == 4) from sub_4F0FC8, always 1 here):
+               u8 1, str name, str pwd, u8 count, count x u8 modes,
+               u8 *(strategy+12)  (selected slot index, no u32)
+             else (a4 == 0):
+               u8 0, str name, u8 count, count x u8 modes   (NO pwd, NO tail)
+
+  modes loop identical everywhere: 12 if (sub_4E3974(i) && sub_621479())
+  else sub_676E91(i) — the historical "=12" table entries are MODE bytes.
+
+F. Disambiguation (exact consumption; first match wins) — create75.ts
+---------------------------------------------------------------------
+  order: normal (u32==1) -> mission (u8==0 && u32==0)
+         -> tournament (u8==1 after pwd && u32==0) -> ladder
+         -> exchangeMain (b0==1, exactly 1 tail byte)
+         -> exchangeElse (b0==0, no pwd)
+  - Ladder vs Tournament share one layout; they differ only when the ladder
+    a4/u32 happen to equal 1/0. Both replies are byte-identical (3-field 82,
+    tail-only 83) so a mislabel is log-only.
+  - Normal's u32==1 validation is what keeps short foreign packets from
+    being swallowed as Normal (an exchange-else packet with 6 mode bytes
+    would otherwise exact-match Normal with tail 0).
+  - Same best-effort policy as parseJoin76: a payload matching nothing ->
+    null -> warn + drop, connection intact.
+
+G. Strategy resolution (no new knob — decision 16)
+--------------------------------------------------
+  create: shape -> strategy, stored on the room (rooms.create(..., strategy)).
+  join:   dialogExchange/inviteExchange shape is a definitive client signal ->
+          Exchange 83 with the request's flag echoed (1 -> stage 16,
+          0 -> stage 17); plain dialog -> room.strategy (fallback normal):
+          normal/mission -> Normal-shaped 83, ladder/tournament -> tail-only,
+          exchange room via dialog -> room's create flag.
+  quick-join 84: body shared; stage = room.strategy (exchange -> 16).
+  Assumption (documented): channels segregate strategies in practice, so the
+  joining client's own strategy matches the room's (SERVER_LIST=self writes
+  flag 0 -> Normal for everything we serve).
+
+H. Passages found in passing (documented + the seat bound implemented)
+----------------------------------------------------------------------
+  Exchange room-detail reader sub_4F0EB2 (L212905+, right after sub_4F0D01):
+  uses the same helpers as Normal vt+28 (sub_494C27 per seat, sub_49472F
+  trailing u32) but loops **12 seats**, not 8 — Exchange's id86 body. The
+  server's ROOM_DETAIL reply now writes 12 seat slots for exchange rooms,
+  8 otherwise (room.strategy). Capacity field stays DEFAULT (no evidence).
+  S->C 90 special-create (vt+52): Normal only -> stage 18; no evidenced
+  server trigger — still not sent.

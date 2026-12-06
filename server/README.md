@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 126 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + slot-stage absorb 85–104 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 132 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -121,6 +121,20 @@ Configuration (environment variables, see `src/config.ts`):
   nibble-packed bytes, 93 is the start-game request (grade-gated), 99 is a
   `[u8, u16, count×3×u32]` record push. Malformed input warns without dropping
   the connection; 100's mode-3 tail stays unmapped (logged as `tail=N`).
+- **strategy-shaped room success** (round K, §13.9/§13.10): **framing fix** —
+  the S→C 82/83/84/86 handlers all read a leading `u8 code` before the
+  strategy body; the server previously omitted it on 82/83 success (84/86 had
+  it), so only slot 0 worked — the shifted fields landed on zeros by
+  coincidence — and slot ≥ 1 broke. Now every success reply carries the code
+  byte. **Per-strategy layouts**: `protocol/create75.ts` detects all five C→S
+  75 shapes by exact consumption (normal `u32==1` → mission → tournament →
+  ladder → exchange main/else; ladder↔tournament are reply-identical), the
+  room stores `strategy`, and the replies follow it — 82 Normal 5-field /
+  L·M·T 3-field / Exchange `flag, u16, u32` (flag → stage 16/17), 83 by join
+  request shape first (dialogExchange/inviteExchange echo their flag → stage
+  16/17) then room strategy (L·T tail-only, no `C` byte), 84 stage mirrors
+  the room (exchange → 16), 86 writes 12 seats for exchange rooms
+  (sub_4F0EB2 loops 12) vs 8. No new knob — strategy comes from evidence.
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -163,7 +177,7 @@ Configuration (environment variables, see `src/config.ts`):
 - **Room feature gaps**: the **87** full-update variant (no distinct evidenced
   trigger — 85 covers full updates), the remaining **88** mask bits (name /
   password / locked — no evidenced server trigger in the mapped flows; only member
-  count `0x004` fires), non-Normal strategy layouts for 75/82/83 (§13.10),
+  count `0x004` fires),
   quick-join modes beyond 8/2 (flag61 autojoin-type registry values), S→C 78/100
   pushes (their client-side effects are mapped in §13.11 but no server flow needs
   them yet), and per-room member kick/owner rules (membership is a plain set).

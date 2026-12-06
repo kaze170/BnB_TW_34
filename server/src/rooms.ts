@@ -20,10 +20,17 @@
  * Deliberate limits (documented in server/README.md "Not yet implemented"):
  * no id87 full-update trigger (none evidenced — 85 covers full updates); no
  * id88 mask bits beyond member count (name/password/locked lack an evidenced
- * server trigger); no quick-join / non-Normal strategy layouts.
+ * server trigger). Round K: rooms carry the create strategy (shape-detected
+ * from C→S 75, protocol/create75.ts) — it selects the82/83/84/86 layouts.
  */
 
 import type { Connection } from "./net/connection.ts";
+
+/**
+ * Lobby strategy that created a room — detected from the C→S 75 shape
+ * (protocol/create75.ts) and stored per room (round K, §13.10).
+ */
+export type RoomStrategy = "normal" | "ladder" | "mission" | "tournament" | "exchange";
 
 export interface Room {
   /** Wire slot index — also the roomNo clients join with (§13.10). */
@@ -41,6 +48,15 @@ export interface Room {
    * Server-side policy: the client binary never sets or reveals a value.
    */
   capacity: number;
+  /**
+   * Lobby strategy that created the room (C→S 75 shape detection, round K,
+   * §13.10) — selects the82/83/84/86 reply layouts: exchange → flag-led 82
+   * (stage 16/17), ladder/tournament → 3-field 82 / tail-only 83, mission →
+   * Normal-shaped. Default "normal" (SERVER_LIST=self writes .ssd flag 0).
+   */
+  strategy: RoomStrategy;
+  /** Exchange rooms only: the create flag (0/1) echoed into join replies. */
+  exchangeFlag: number;
 }
 
 /** Client slot-vector size for normal mode (§13.10). */
@@ -82,7 +98,7 @@ export class RoomRegistry {
   }
 
   /** Allocate the lowest free slot; null when the vector is full (→ 82/83 [u8 2]). */
-  create(name: string, password: string): Room | null {
+  create(name: string, password: string, strategy: RoomStrategy = "normal", exchangeFlag = 0): Room | null {
     let slot = -1;
     for (let i = 0; i < this.max; i++) {
       if (!this.rooms.has(i)) {
@@ -91,7 +107,7 @@ export class RoomRegistry {
       }
     }
     if (slot < 0) return null;
-    return this.createAt(slot, name, password);
+    return this.createAt(slot, name, password, strategy, exchangeFlag);
   }
 
   /**
@@ -133,7 +149,13 @@ export class RoomRegistry {
     return { room, deleted: false };
   }
 
-  private createAt(slot: number, name: string, password: string): Room {
+  private createAt(
+    slot: number,
+    name: string,
+    password: string,
+    strategy: RoomStrategy = "normal",
+    exchangeFlag = 0,
+  ): Room {
     const room: Room = {
       slot,
       sessionId: this.nextSessionId++,
@@ -141,6 +163,8 @@ export class RoomRegistry {
       password,
       members: new Set(),
       capacity: DEFAULT_CAPACITY,
+      strategy,
+      exchangeFlag,
     };
     this.rooms.set(slot, room);
     return room;
