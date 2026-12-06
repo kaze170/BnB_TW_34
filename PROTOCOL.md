@@ -537,7 +537,10 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
   listener `sub_59A573` → `sub_596A60`, L365209: `u8 code`; code 0 → `u32 mark,
   u8 idx` → `sub_606E15` mark-store update → the client **re-sends 314**,
   L365330/L365488; nonzero codes → guild boxes) — 314 is not lobby-entry-only,
-  which is part of why the entry ids stay ungated (§10 status).
+  which is part of why the entry ids stay ungated (§10 status). The same
+  listener's id dispatch (early: 199/200/202/203/212/224/262/353/356;
+  second pass: 296/298/299/300/313/**316**) is mapped in §13.13 — 316 is
+  the roster-refresh push (→ C→S 64), gated on the MyPage dialog.
 
 ### 13.2 What the server should push
 
@@ -963,9 +966,42 @@ already parses via `join76.ts` (§13.8).
   the triple** (11 × 25 functions, intersection ∅) — a roster-row-click
   store, if it exists, is unmapped (open); the uniform session-id fill
   sidesteps it either way.
-- **Refresh = client re-fetch; no push evidenced.** C→S 64's callers are
-  the page arrows (`±1`, L201833 / L201849) and six re-fetches on arrival
-  paths (`0` or caller-relative: L212155, L368238, L430610, L430638,
-  L430676, L436882 — square→lobby transitions among them) — the client
-  re-requests on its own lobby arrival; no presence-push trigger for
-  S→C 72 was found (roster presence-refresh stays open).
+- **Refresh triggers (post-R correction)**. C→S 64's callers split into
+  three groups: **page arrows** (`±1`, L201833 / L201849), **local
+  arrival** (lobby-enter VT+160 `sub_4EF2D0` L212155; square-local
+  `sub_5E89F4/5E8A86/5E8B00` L430610/430638/430676), and **push-driven**
+  (the broadcast listener `sub_59A573` at L368238 and the square list
+  push S→C 328 at L436882 — an earlier revision misfiled the latter two
+  as arrival refetches). The push-driven pair is the evidenced
+  presence-refresh mechanism:
+  - **S→C 316 (bare `u16`) → C→S 64.** `sub_59A573` re-reads the id from
+    cursor 0 and, at `id−296−2−1−13 == 3` (L368236), falls into the
+    64-refetch branch (LABEL_33). Its three in-line consumers are
+    id-gated (`sub_5A45D7`=248, `sub_58FABA`=74/221/222,
+    `sub_5C28D0`=296/306/310 — each reads the u16 id first and no-ops on
+    mismatch), so a bare `[u16 316]` parses safely. The same listener's
+    second pass also maps **296 → C→S 79**, **298 → 79** (`u8==1 ∧ u8==0`),
+    **299 → 64** (only outside the lobby — §13.7's lobby table handles 299
+    inline as the slot-state reset), **300** (`u8,u8` gate) and **313**
+    (guild CancelJoinWait box); its early-return ids are
+    199/200/202/203/212/224/262/353 (guild mark → §13.1)/356.
+  - **Listener gate = MyPage dialog.** `sub_59A573` runs only when
+    `dword_8D89E8 != 0` (L200294) — that global *is* the `CMyPageDialog`
+    instance, constructed at exactly one site: `sub_4DDDCB` (L197345–57)
+    when S→C 73 parses `present ≠ 0 ∧ a7 == 1`. **The reference server's
+    `POST_LOBBY=id73` body `[u32 0]` hits the present=0 early-return →
+    no MyPage → a 316 push today would be a no-op.** A full MyPage-73
+    body (§13.3) is the prerequisite for server-pushed roster refresh.
+  - **S→C 328 (square player list) → C→S 64 + bare reply C→S 367.**
+    `sub_5F08BF` (CSquareStage table): gated `this+17244 ≠ 0`; reads
+    `u16 count` × { `u16 idx`, **UserSimpleInfo via `sub_4C42FB`**, then
+    config(13)-gated `str,u32`; `u8,u8,u16,u16,u8,u16`,
+    `if (u16 ≠ 0) u32`; config(1)-gated `u8,[if≠0 str]` }, refreshes the
+    square UI, refetches 64 (L436882) and sends **C→S 367 (bare,
+    `notes_cs_sequences.txt`)** — square-stage content; the reference
+    server never pushes 328 (stage 20 unreachable).
+  - **Wire-layout cross-check**: `sub_4C42FB` (L174859) and the 72-fill
+    writer `sub_4C4D20` (L175375–175418) both read the exact sequence
+    above — including config(30) on = `u32+str` / off = `u32` only and the
+    `sub_6214E5()`-gated trailing u16 — independently confirming the
+    Round R fill.

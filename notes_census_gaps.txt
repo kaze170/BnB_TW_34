@@ -147,9 +147,18 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
   (group2). The reference server now answers64 with72 behind
   LOBBY_ROSTER=page (server-minted Player{n} names) and relays C→S 21 →
    S→C 24 behind ROOM_INVITE=relay — the invite-relay blocker closes. Still
-   open: group2/3/4 contents + fetch triggers, roster refresh-on-presence,
+   open: group2/3/4 contents (79's fill shape is known; its push triggers
+   are now mapped = S→C 296 / 298 via the sub_59A573 listener, but the TW
+   session-list gate skips the fetch anyway; 240's fetch trigger and group3
+   semantics remain unmapped), roster refresh-on-presence (mechanism found
+   = bare S→C 316 → C→S 64, but the listener needs the MyPage dialog which
+   only a present≠0 ∧ a7==1 S→C 73 constructs — our POST_LOBBY=id73
+   `[u32 0]` does not enable it; server push + full MyPage-73 body open),
    config(30) default (capture needed), and the roster-row-click → mgr1814
    triple store (post-R scan: no CUserMap reader co-occurs with the triple
    setters; all located sid sources are server-provided — S→C 90 vt+52 /
    24-accept / room slot / chat pushes — so the uniform sessionId fill
    sidesteps the gap; PROTOCOL §13.13 "Client-side semantics").
+   Post-R addendum: S→C 328 (square player list, UserSimpleInfo +
+   config13/config1 tails) → C→S 64 refetch + bare C→S 367 reply — square
+   content, stage 20 unreachable for the reference server.
