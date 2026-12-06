@@ -419,7 +419,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 | `[11, 12, 16, 17, 18]` | 21 | invite popup over chat-capable stages (§13.4) |
 | `[12, 18]` | 83, 89, 93 | prepare family (rounds N/J) |
 | `[12, 16, 18]` | 85, 86, 87, 88, 90, 91, 92 | slot-stage parallel family (§13.12) |
-| `[12, 16, 17, 18]` | 94 | slot-stage record push |
+| `[12, 16, 17, 18]` | 94 | chat/emote text (§13.12) |
 | `[12, 13, 16, 17, 18]` | 95 | slot-stage |
 | `[16]` | 97, 99 | chatting |
 | `[17]` | 100, 101 | exchange (round U's mode-3 tail sits on 100) |
