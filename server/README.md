@@ -252,7 +252,7 @@ Configuration (environment variables, see `src/config.ts`):
   without touching the tracker.
   Round Z completes the square flow (§13.17): on that 368 arrival the
   server pushes the **S→C 328** square player list — every row field is
-  asserted against the `sub_5EF80B`/`sub_43801F` read order (idx, session
+  asserted against the `sub_5EF80B`/`CSlotAccessoryPacket::possible_ctor_or_dtor` (0x43801F) read order (idx, session
   u32, UserSimpleInfo, zero-filled masks/grid/accessory counts) — the
   client's **C→S 367** ack lands behind gate `[20]`, a second arrival
   lists both stage-20 occupants while the first stays silent (the

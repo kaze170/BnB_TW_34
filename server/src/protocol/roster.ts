@@ -16,7 +16,7 @@
  *                        u16 (≠0 → u32), accessory(u16, u8, u8, u8, u8, u32,
  *                        u8 — all counts 0), [config(1): u8, (str)] —
  *                        sub_5F08BF (count) → sub_5F08A0 (idx) → sub_5EF80B
- *                        → sub_4C42FB (UserSimpleInfo) + sub_43801F (accessory);
+ *                        → sub_4C42FB (UserSimpleInfo) + CSlotAccessoryPacket::possible_ctor_or_dtor (0x43801F, accessory);
  *                        client answers C→S 367 [empty] (§13.17).
  *   S→C 78 field map     [u32 count, count×(u32 key, str value)] — sub_649EB8
  *                        clears the dword_8D1790 map first, then inserts each
@@ -93,7 +93,7 @@ export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[]): v
     w.u16(0); // v41 — square grid y
     w.u8(0); // Block — facing bits
     w.u16(0); // v11 = 0 → no trailing u32 (v45)
-    // CSlotAccessoryPacket (sub_43801F): prelude + three zero-count lists
+    // CSlotAccessoryPacket::possible_ctor_or_dtor (0x43801F): prelude + three zero-count lists
     w.u16(0); // discarded prelude
     w.u8(0); // n1 = 0 → no (u8, u16) pairs
     w.u8(0); // n2 = 0 → no (u32 × 3) triples

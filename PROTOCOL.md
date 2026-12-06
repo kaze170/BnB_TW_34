@@ -90,7 +90,7 @@ The cipher/CRC `seed` is the *sender's current seed for that direction* (§4.1).
 
 ### 3.3 Degree usage — resolved
 
-- **Send degree is hardcoded 2** for every TCP send ctor: `CSendPacket::possible_ctor_or_dtor_1(v, id, 2u)` (e.g. L408246), `CSendPacketBase::possible_ctor_or_dtor_2(this, id, 2u)` (L449576), `sub_721200(this, id, 2u)` (L449595/449601; UDP passes 0 at L449636). The degree-3 send ctor `sub_7213B0` is only called from connect-send paths (server-side greeting equivalent) — *not used by the client on TCP*.
+- **Send degree is hardcoded 2** for every TCP send ctor: `CSendPacket::possible_ctor_or_dtor_1(v, id, 2u)` (e.g. L408246), `CSendPacketBase::possible_ctor_or_dtor_2(this, id, 2u)` (L449576), `sub_721200(this, id, 2u)` (L449595/449601; UDP passes 0 at L449636). No degree-3 send-ctor call exists in the dump — the generic degree-taking ctor is invoked once (L408246, degree 2), the `possible_ctor_or_dtor_2/_3` wrappers hardcode `2u`, and `CSendPacketConnect` never sets the degree field (connect frames size as degree 0); the degree-3 *serializer case* lives only as `case 3u` inside `sub_721230` (L710613) for S→C-shaped frames — *the client never sends degree-3 frames on TCP*.
 - **Recv degree** is the socket's `byte32`, set to 3 by the greeting (`vtable+28 → sub_724E70(3)` inside `sub_66163D`: short form L541562, extended form L541542). All normal S→C parsing (length at offset 2 as BE32) uses it.
 - Therefore: d1 (BE16 length + CRC32) frames are **unused on TCP**; d0/d1 send ctors exist but the client never sends them. Server must parse **d2** in and emit **d3** out; the greeting is **d0**.
 - (Earlier open question “ctor degree vs socket degree” resolved: packet `+7` (degree) controls *field masking* on both serialize and decode; socket `+8` is stamped into each recv packet by `sub_720EF0`/`sub_720CA0` and controls *frame length parse*.)
@@ -203,7 +203,7 @@ Payload = `[u16 masked ID][fields…]`. Field primitives (degree 1–3 unless no
 | **string** (`str`) | `BE16 len ^ 0xA569` + chunk-masked bytes | write `sub_720AD0`→`sub_722DC0`, read `sub_723410` (cursor `sub_723740`) |
 | **buffer** (`buf`) | chunk-masked bytes, **no length** (caller writes length first) | write `sub_720B20`→`sub_721620`, read `sub_720B50` |
 | **stream** | `BE32 len ^ 0x96CA5395` + chunk-masked bytes, `cursor += len+4` | write `sub_7216B0`, read `sub_722A70`→`sub_721BE0`→`sub_721B00`/`721B80` |
-| **keyed string** (`strX`) | `BE16 len ^ 0xA569` + XOR-cipher bytes (§4.2, seed = key arg) | write `sub_720AF0`→`sub_722EE0`, read `sub_720B00` (id31 keys: 287454020 / 1144201745) |
+| **keyed string** (`strX`) | `BE16 len ^ 0xA569` + XOR-cipher bytes (§4.2, seed = key arg) | write `sub_720AF0`→`sub_722EE0`, read `sub_723570` (XOR-decode via `sub_720FB0`, key arg; id31 keys: 287454020 / 1144201745) |
 | plain u16/u32 (deg0) | BE, unmasked | `sub_6F2620`/`sub_6F2630`, readers `sub_6F2720`/`sub_6F2730` |
 
 Compact C→S sequences per id: `notes_cs_sequences.txt` (`SEND` = caller flushes). S→C handler field orders: `HANDLER READ SEQUENCES` in `notes_handler_reads.txt`.
@@ -1057,7 +1057,7 @@ does.
     `sub_5F08BF` (CSquareStage table): gated `this+17244 ≠ 0`; reads
     `u16 count` × { `u16 idx`, `u32` (→ CUser+32), **UserSimpleInfo via
     `sub_4C42FB`**, config(13)-gated `str,u32`; `u8,u8,u16,u16,u8,u16`,
-    `if (u16 ≠ 0) u32`; the `CSlotAccessoryPacket` block (`sub_43801F`:
+    `if (u16 ≠ 0) u32`; the `CSlotAccessoryPacket` block (`CSlotAccessoryPacket::possible_ctor_or_dtor`, 0x43801F:
     `u16`, `u8` count × {`u8`,`u16`}, `u8` count × {`u32`×3}, `u8,u8,u32`,
     `u8` count × {`u32`×3}); config(1)-gated `u8,[if≠0 str]` }, refreshes
     the square UI, refetches 64 (L436882) and sends **C→S 367 (bare)**
@@ -1186,7 +1186,7 @@ per row:
   u16, u16                         (v40/v41 — square grid x/y ÷40)
   u8                               (facing bits)
   u16 v11                          (=0 → no trailing u32)
-  CSlotAccessoryPacket (sub_43801F):
+  CSlotAccessoryPacket (`possible_ctor_or_dtor`, 0x43801F):
     u16                            (discarded prelude)
     u8 n1 → n1 × { u8, u16 }
     u8 n2 → n2 × { u32, u32, u32 }
@@ -1201,4 +1201,4 @@ All unnamed fields push 0; the id-bearing u32s (row `u32`, +80, +260) carry the 
 
 **Not pushed / capture-needed**: join-broadcast to players already in the square (a second arrival's list reaches only the arrival — asserted silent for the first); square objects/positions (grid coords 0,0); accessory contents (all counts 0); the stage-code 120/121 368 branches; `S→C 366` (item drop) and 373–380/382 (square-stage family).
 
-**Tests** (`handshake.test.ts`, round Z): full flow byte-exact `100 → 368 → 328` with every row field asserted against the `sub_5EF80B`/`sub_43801F` read order + `C→S 367` ack; second arrival lists both stage-20 occupants (count=2, distinct sids, first client silent — join-broadcast gap); knob-off absorbs 368 without a list while 367 stays accepted; 367 gate proof (`client stage 1, expected 20`).
+**Tests** (`handshake.test.ts`, round Z): full flow byte-exact `100 → 368 → 328` with every row field asserted against the `sub_5EF80B`/`CSlotAccessoryPacket::possible_ctor_or_dtor` (0x43801F) read order + `C→S 367` ack; second arrival lists both stage-20 occupants (count=2, distinct sids, first client silent — join-broadcast gap); knob-off absorbs 368 without a list while 367 stays accepted; 367 gate proof (`client stage 1, expected 20`).

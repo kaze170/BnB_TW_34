@@ -3724,7 +3724,7 @@ describe("round Z: square player list (§13.17)", () => {
     r.u16(); // grid y
     r.u8(); // facing
     expect(r.u16()).toBe(0); // v11 = 0 → no u32
-    // CSlotAccessoryPacket (sub_43801F) — all counts zero
+    // CSlotAccessoryPacket::possible_ctor_or_dtor (0x43801F) — all counts zero
     expect(r.u16()).toBe(0);
     expect(r.u8()).toBe(0);
     expect(r.u8()).toBe(0);

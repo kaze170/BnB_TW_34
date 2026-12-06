@@ -7,7 +7,7 @@
  *   str        : BE16(len ^ 0xA569) + chunk-masked UTF-8 bytes      (sub_720AD0 → sub_722DC0 / read sub_723410)
  *   buf        : chunk-masked bytes, NO length (caller supplies it)  (sub_720B20 → sub_721620 / read sub_720B50)
  *   stream     : BE32(len ^ 0x96CA5395) + chunk-masked bytes        (sub_7216B0 / read sub_722A70 → sub_721BE0)
- *   strX       : BE16(len ^ 0xA569) + xor-cipher(bytes, seed=key)   (sub_720AF0 → sub_722EE0 / read sub_720B00)
+ *   strX       : BE16(len ^ 0xA569) + xor-cipher(bytes, seed=key)   (sub_720AF0 → sub_722EE0 / read sub_723570)
  *   id         : first field, BE16(id ^ 0xA569)                     (sub_720A60 / read sub_722920)
  *
  * S→C handlers read fields from payload offset 2 (dispatcher consumes the id).
