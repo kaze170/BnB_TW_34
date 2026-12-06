@@ -16,8 +16,8 @@ Everything below is verified against exact decompile line numbers unless marked 
 
 ## 1. Binary facts
 
-- PE sections (RVA == file offset for `.rdata`/`.data`):
-  - `.text` VA `0x401000`, `.rdata` VA `0x3f4000` (raw `0x3f4000`, size `0xc7000`), `.data` VA `0x4bb000` (raw `0x4bb000`, raw size `0x17000`, virtual size `0xbc4c0` → above RVA `0x4d2000` is zero-init BSS).
+- PE sections (ImageBase `0x400000`; RVA == file offset for `.rdata`/`.data`):
+  - `.text` VA `0x401000` (RVA `0x1000`), `.rdata` RVA/raw `0x3f4000` (size `0xc7000`), `.data` RVA/raw `0x4bb000` (raw size `0x17000`, virtual size `0xbc4c0` → RVA/file `0x4d2000` onward is zero-init BSS).
 - **S-box tables** (accessors `sub_725560`/`sub_725580`, L714199/L714205):
   - encode base VA `0x8CE480` → file `0x4CE480`
   - decode base VA `0x8CF480` → file `0x4CF480` ( = encode base + 0x1000 = encode row 16 )
