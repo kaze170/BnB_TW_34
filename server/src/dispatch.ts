@@ -1143,14 +1143,30 @@ export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
   registerAbsorb(dispatcher, 98, undefined, (r) => `v=${r.u8()}`);
 
   // --- exchange-stage (17): 100 has an unmapped conditional tail when
-  // mode==3 (sub_5C8912 appends records) — log it, don't require EOF ---
-  registerAbsorb(
-    dispatcher,
-    100,
-    [17],
-    (r) => `mode=${r.u8()}`,
-    false, // tail bytes (mode 3) are documented but unmapped
-  );
+  // 100: CExchangeStage offer submit (sub_5C37AD L400594, stage 17).
+  // Mode triggers (sub_5C40B6 L401076 / sub_5C38E3 L400647): 2 = dialog
+  // cancel (or prepare-state 3/4 action), 3 = submit with items, 5 = dialog
+  // OK. Only mode 3 appends a tail — sub_5C8912 L404638 via the CSendPacket
+  // cursor-vt (vtable @0x818EB4 decoded from CA.exe): vt+40 = u32 price
+  // (element[5], dialog-gated ≥10000), vt+32 = u8 record count ((end−begin)/36),
+  // then ×count sub_64E4AD records = vt+40 u32 key (record[+8]) + vt+56
+  // 16 chunk-masked raw bytes (record[+16..+31]; memory stride is 36 but only
+  // 20 bytes hit the wire). Mode 2/5 = bare u8 → byte-exact EOF now.
+  registerAbsorb(dispatcher, 100, [17], (r) => {
+    const mode = r.u8();
+    if (mode !== 3) return `mode=${mode}`;
+    const price = r.u32();
+    const count = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const key = r.u32();
+      const blob = r.buf(16);
+      items.push(
+        `${key}:${[...blob].map((b) => b.toString(16).padStart(2, "0")).join("")}`,
+      );
+    }
+    return `mode=3 price=${price} count=${count} items=[${items.join(", ")}]`;
+  });
   registerAbsorb(dispatcher, 101, [17], (r) => `text="${r.str()}"`);
 
   // 103: CMyPageDialog button [u8,u8] — the singleton dialog opens from an

@@ -323,3 +323,36 @@
       CSendPacketBase::sub_720A80(v3, *(_DWORD *)(this + 532));
       CSendPacketBase::sub_720A40(v3, a2);
       CSendPacket::sub_5FDCA3(v3);
+
+=== Round U — C→S100 mode-3 tail (byte-exact) ===
+CSendPacket::vftable @0x818EB4 (decoded from CA.exe PE .rdata, file off 0x418EB4):
+  vt+24 0x721200 begin (set buffer, cipher degree)
+  vt+28 0x7209C0 ?
+  vt+32 0x720A40 cursor u8   (advances *(this+6))  ← used for mode u8 & record count
+  vt+36 0x720A60 cursor u16
+  vt+40 0x720A80 cursor u32  ← price & record key
+  vt+44 0x720AA0 cursor u64?
+  vt+48 0x720AD0 cursor str
+  vt+52 0x720AF0 cursor buf  (vt+84 → 0x722EE0)
+  vt+56 0x720B20 cursor raw bytes (vt+88 → 0x721620 memcpy/masked) ← 16B blob
+  vt+64 0x7213F0 raw u8   (+1)
+  vt+68 0x721480 raw u16  (+2)
+  vt+72 0x721510 raw u32  (+4)
+  vt+76 0x7215A0 raw u64  (+8)
+  vt+80 0x722DC0          (str impl)
+  vt+88 0x721620 raw bytes(offset,Src,Size)
+  vt+92 0x7216B0 str(offset)
+Raw u8/u16/u32 = sub_7213F0/721480/721510 (verified bodies: advance +1/+2/+4).
+Note: the direct-call sites in sub_5C8912/sub_64E4AD invoke the CURSOR wrappers
+via vt+32/40/56 — same primitives as sub_720A40/A80/B20 (non-virtual twins).
+
+C→S100 wire (stage 17):
+  mode 2 = dialog cancel (sub_5C38E3 L400647; also state3/4 → sub_5C40B6)
+  mode 3 = submit (sub_5C40B6 L401076: element[5]=price ≥10000 else box;
+           empty records & price==0 → "PleaseAddItems" box; never sent)
+  mode 5 = dialog OK
+  mode3 tail: u32 price (element[5]) + u8 count ((end−begin)/36) +
+              count×( u32 key=record[+8] + 16B record[+16..+31] )
+  element = this + 7*sub_438F32(this+5745) + 4316 (7-element table, slot via
+  sub_438F32 = anti-tamper id hook, NOT a size getter)
+  memory record stride 36 (bytes +0..+7,+12..+15,+32..+35 never written to wire)

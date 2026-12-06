@@ -607,6 +607,62 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
     }
   });
 
+  test("exchange100: mode 3 offer byte-exact (u32 price, u8 count, ×(u32+16B)), bare modes 2/5, malformed warns", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
+    try {
+      harness.rooms.create("Inv", "");
+      client.sendPacket(76, (w) => {
+        w.u16(0);
+        w.u32(0x55);
+        w.u8(0);
+        w.u8(1);
+        w.u8(12);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(83);
+      await Bun.sleep(50); // stage 17
+      // mode 3 = submit: price (element[5], dialog ≥10000), u8 count, then
+      // per record u32 key + 16 chunk-masked bytes (wire 20B / record).
+      const blob1 = new Uint8Array(16).fill(0xab);
+      const blob2 = new Uint8Array(16);
+      blob2[0] = 0x11;
+      client.sendPacket(100, (w) => {
+        w.u8(3);
+        w.u32(10000);
+        w.u8(2);
+        w.u32(0xdeadbeef);
+        w.buf(blob1);
+        w.u32(7);
+        w.buf(blob2);
+      });
+      client.sendPacket(100, (w) => w.u8(2)); // dialog cancel
+      client.sendPacket(100, (w) => w.u8(5)); // dialog OK
+      await Bun.sleep(120);
+      expect(
+        lines.some((l) =>
+          l.includes(
+            "C→S 100 slotStage100: mode=3 price=10000 count=2 items=[3735928559:abababababababababababababababab, 7:11000000000000000000000000000000]",
+          ),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 100 slotStage100: mode=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 100 slotStage100: mode=5"))).toBe(true);
+      // malformed: mode 3 claims count=5 but supplies no records → overrun
+      client.sendPacket(100, (w) => {
+        w.u8(3);
+        w.u32(1);
+        w.u8(5);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("C→S 100 slotStage100: malformed ("))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("unrecognized 76 shape: warned and dropped, connection stays alive", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await enterLobby({ roomJoin: "success" }, log);
