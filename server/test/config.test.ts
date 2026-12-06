@@ -34,6 +34,7 @@ const KNOB_KEYS = [
   "LOBBY_STATE",
   "ROOM_INVITE",
   "CHANNEL_TABLE",
+  "SQUARE_ENTRY",
   "ID0_TIMEOUT_MS",
   "ADVERTISED_HOST",
   "DB_PATH",
@@ -89,6 +90,7 @@ describe("config validation (round X)", () => {
         lobbyState: "none",
         roomInvite: "none",
         channelTable: "none",
+        squareEntry: "none",
         id0TimeoutMs: 10000,
         advertisedHost: "127.0.0.1",
         dbPath: "data/bnb.sqlite",
@@ -114,6 +116,7 @@ describe("config validation (round X)", () => {
     ["LOBBY_STATE", "id79", "LOBBY_STATE must be none|id78"],
     ["ROOM_INVITE", "broadcast", "ROOM_INVITE must be none|relay"],
     ["CHANNEL_TABLE", "id80", "CHANNEL_TABLE must be none|id79|id10"],
+    ["SQUARE_ENTRY", "id101", "SQUARE_ENTRY must be none|id100"],
     ["LOG_LEVEL", "verbose", "bad LOG_LEVEL"],
   ];
   for (const [key, bad, message] of ENUMS) {
@@ -138,6 +141,7 @@ describe("config validation (round X)", () => {
   test("valid edge values parse", () => {
     withEnv({ CHANNEL_TABLE: "id79" }, () => expect(loadConfig().channelTable).toBe("id79"));
     withEnv({ CHANNEL_TABLE: "id10" }, () => expect(loadConfig().channelTable).toBe("id10"));
+    withEnv({ SQUARE_ENTRY: "id100" }, () => expect(loadConfig().squareEntry).toBe("id100"));
     withEnv({ LOBBY_ROSTER: "push" }, () => expect(loadConfig().lobbyRoster).toBe("push"));
     withEnv({ SEND_ID67: "true" }, () => expect(loadConfig().sendId67).toBe(true));
     withEnv({ SEND_ID67: "false" }, () => expect(loadConfig().sendId67).toBe(false));
@@ -158,8 +162,8 @@ describe("config validation (round X)", () => {
     });
   });
 
-  test("KNOB_KEYS stays 1:1 with the README knob table (26)", () => {
-    expect(KNOB_KEYS).toHaveLength(26);
+  test("KNOB_KEYS stays 1:1 with the README knob table (27)", () => {
+    expect(KNOB_KEYS).toHaveLength(27);
     const rows = readFileSync(new URL("../README.md", import.meta.url), "utf8")
       .split("\n")
       .filter((l: string) => l.startsWith("| `"));

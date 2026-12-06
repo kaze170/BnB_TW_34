@@ -123,6 +123,12 @@
  *                                 channel2_???.ssd checksum — 0 on a fresh install)
  *                        id10   → push S→C 10 [u8 1, stream] right after id4 — ungated,
  *                                 same stream body as 79 minus the echo
+ *   SQUARE_ENTRY        none | id100                    (default none — PROTOCOL.md §13.16)
+ *                        none   → no square entry push
+ *                        id100  → after POST_LOGIN, push S→C 100 [u16 20] (stage
+ *                                 directive): the client builds CSquareStage and
+ *                                 answers C→S 368 [empty] (absorbed as
+ *                                 squareArrival368, tracker → stage 20)
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -199,6 +205,12 @@ export type RoomInviteMode = "none" | "relay";
  * one-row stream built by protocol/channelTable.ts.
  */
 export type ChannelTableMode = "none" | "id79" | "id10";
+/**
+ * Square entry (round Y, PROTOCOL.md §13.16): `none` (default) = no push;
+ * `id100` = S→C 100 `[u16 20]` after the POST_LOGIN block — sub_4DBE0A
+ * builds CSquareStage and the client replies C→S 368 [empty].
+ */
+export type SquareEntryMode = "none" | "id100";
 
 export interface ServerConfig {
   host: string;
@@ -223,6 +235,7 @@ export interface ServerConfig {
   lobbyState: LobbyStateMode;
   roomInvite: RoomInviteMode;
   channelTable: ChannelTableMode;
+  squareEntry: SquareEntryMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -306,6 +319,10 @@ export function loadConfig(): ServerConfig {
   if (channelTable !== "none" && channelTable !== "id79" && channelTable !== "id10") {
     throw new Error("CHANNEL_TABLE must be none|id79|id10");
   }
+  const squareEntry = envStr("SQUARE_ENTRY", "none");
+  if (squareEntry !== "none" && squareEntry !== "id100") {
+    throw new Error("SQUARE_ENTRY must be none|id100");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -333,6 +350,7 @@ export function loadConfig(): ServerConfig {
     lobbyState: lobbyState as LobbyStateMode,
     roomInvite: roomInvite as RoomInviteMode,
     channelTable: channelTable as ChannelTableMode,
+    squareEntry: squareEntry as SquareEntryMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),

@@ -347,5 +347,16 @@ export class Connection {
       this.sendPacket(381);
       this.log.info(`${this.ip} POST_LOGIN=id381 pushed (sendSeed=${this.sendSeed})`);
     }
+
+    // SQUARE_ENTRY=id100 (PROTOCOL.md §13.16): S→C 100 [u16 20] is the stage
+    // directive — sub_4DBE0A builds CSquareStage (stage 20) and the client
+    // answers C→S 368 [empty] (absorbed as squareArrival368, tracker → 20).
+    // Placed after POST_LOGIN: none + id100 enters the square straight from
+    // login; id13 + id100 goes lobby → square. Other u16 values are ignored
+    // by the client (sub_4DBE0A has no else).
+    if (this.cfg.squareEntry === "id100") {
+      this.sendPacket(100, (w) => w.u16(20));
+      this.log.info(`${this.ip} SQUARE_ENTRY=id100 pushed (stage=20, sendSeed=${this.sendSeed})`);
+    }
   }
 }

@@ -48,6 +48,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     lobbyState: "none",
     roomInvite: "none",
     channelTable: "none",
+    squareEntry: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -3567,6 +3568,108 @@ describe("round W: channel-table push (§13.15)", () => {
       expect(packets.map((p) => p.id)).toEqual([192, 2, 1, 51, 4]);
       await Bun.sleep(50);
       expect(lines.some((l) => l.includes("CHANNEL_TABLE"))).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round Y: square entry (§13.16)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** Drain every queued S→C packet (id100 lands after id4, outside login()). */
+  async function drain(client: ClientSim, n = 4): Promise<Array<{ id: number; reader: PayloadReader }>> {
+    const out: Array<{ id: number; reader: PayloadReader }> = [];
+    await Bun.sleep(50);
+    while (client.hasQueuedPacket() && out.length < n) out.push(await client.nextPacket());
+    return out;
+  }
+
+  test("SQUARE_ENTRY=id100 pushes [u16 20] after id4; C→S 368 absorbs and tracker → 20", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      const extra = await drain(client);
+      expect(extra.map((p) => p.id)).toEqual([100]);
+      expect(extra[0]!.reader.u16()).toBe(20); // stage directive: square
+      expect(extra[0]!.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("SQUARE_ENTRY=id100 pushed (stage=20"))).toBe(true);
+
+      // The client answers the directive with the square-arrival signal.
+      client.sendPacket(368);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+
+      // Tracker proof: a [12,18]-gated id now reports stage 20 in the drop warn.
+      client.sendPacket(89, (w) => w.u8(0));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 89 ignored: client stage 20, expected 12/18"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("POST_LOGIN=id13 + SQUARE_ENTRY=id100 → 13 then 100 (lobby → square)", async () => {
+    const { log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { postLogin: "id13", squareEntry: "id100" }, log);
+    try {
+      const extra = await drain(client);
+      expect(extra.map((p) => p.id)).toEqual([13, 100]);
+      expect(extra[1]!.reader.u16()).toBe(20);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_ENTRY=none (default) pushes no 100; the 368 absorb stays registered", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      const extra = await drain(client);
+      expect(extra).toEqual([]); // knob off → login ends at id4 (+ our C→S 9 ack)
+      expect(lines.some((l) => l.includes("SQUARE_ENTRY"))).toBe(false);
+
+      // Absorb is registered regardless of the knob (decision: no knob for
+      // absorb-only ids) — a manual 368 still lands and updates the tracker.
+      client.sendPacket(368);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+      client.sendPacket(89, (w) => w.u8(0));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("client stage 20, expected 12/18"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("malformed 368 (trailing bytes) warns and leaves the tracker untouched", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(368, (w) => w.u8(9)); // [empty] evidence — any tail = malformed
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368: malformed (trailing 1 byte(s))"))).toBe(true);
+
+      client.sendPacket(89, (w) => w.u8(0));
+      await Bun.sleep(100);
+      // still stage 11 (login flow entered the lobby? no POST_LOGIN → stage 1)
+      expect(lines.some((l) => l.includes("client stage 1, expected 12/18"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareArrival368 (empty)"))).toBe(false);
     } finally {
       client.close();
       harness.stop();

@@ -63,8 +63,10 @@ B. NOT ABSORBED — triggers our server never sends
   CHANNEL_TABLE=id79 (pre-id4 window, echo 0, flag1 + LE stream) or
   id10 (post-id4, ungated); the C→S9 echo + sub_65CE39 blob are now
   decoded (echo = sub_65CC09 = local-file adler, 0 when absent).
+  RESOLVED round Y (PROTOCOL.md §13.16): 368 ×5 square arrival —
+  S→C100 [u16 20] → CSquareStage + C→S368 [empty]; absorbed as
+  squareArrival368 (tracker → stage 20) behind SQUARE_ENTRY=id100.
   Still open:
-  368 ×5 (square arrival reply to S→C100; stage 20 unreachable),
   S→C7 channel directive → C→S6 session-list upload (characterized
   §13.14 — needs capture-verified field values before a push: bad params
   → CantConnectChannel box, local gate fail → PostQuitMessage).

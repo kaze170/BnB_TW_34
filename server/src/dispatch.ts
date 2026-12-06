@@ -740,6 +740,28 @@ export function registerLobbyHandlers(
     },
     [11, 12],
   );
+  // 368 = square arrival (round Y, §13.16) — the square mirror of 78: bare
+  // [empty] from sub_62F4B5 (selection-state reset + send), called by five
+  // stage-transition sites — S→C 100 [20] is the unconditional one, the other
+  // four are stage-code 120/121 square-channel branches — plus four cancel/
+  // error paths inside CSquareStage's S→C 12 handler (sub_5E9BA6). Ungated:
+  // senders span stages 10/11/12/20. Vacates like 78 (idempotent); unlike 78
+  // it updates the tracker — making stage 20 visible is the point of the
+  // absorb (slot-stage gates and the square absorbs key off clientStage).
+  dispatcher.register(368, "squareArrival368", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 368 squareArrival368: malformed (trailing ${reader.remaining} byte(s))`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 368 squareArrival368 (empty)`);
+    const vacated = rooms.vacate(conn);
+    if (vacated) {
+      conn.log.info(`${conn.ip} square arrival vacated slot=${vacated.room.slot} deleted=${vacated.deleted}`);
+      if (vacated.deleted) notifier.deleted(vacated.room);
+      else notifier.membersChanged(vacated.room);
+    }
+    conn.setClientStage(20, "C→S 368 square arrival");
+  });
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

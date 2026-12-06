@@ -409,7 +409,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 177 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **round X records the complete split: 27 of 50 gated, 23 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 182 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y record the complete split: 27 of 51 gated, 24 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
 
 | scope | ids | evidence |
 |---|---|---|
@@ -424,7 +424,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 | `[16]` | 97, 99 | chatting |
 | `[17]` | 100, 101 | exchange (round U's mode-3 tail sits on 100) |
 | `[18]` | 96 | prepare-practice |
-| *(ungated)* | 7, 8, 9, 11, 12, 13, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
+| *(ungated)* | 7, 8, 9, 11, 12, 13, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 368, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
 
 The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
@@ -674,7 +674,7 @@ Dispatch chain (each level re-reads the id from cursor 0): **`CLobbyStage::sub_4
 | **88** | `sub_4E5298` (VT+380) → `sub_4E4C7C` | `u16 slot, u32 must == slot.sessionId, u16 mask` + masked fields (below) | **slot incremental update** |
 | **89** | `sub_4E3FA0` → `sub_4E3B2F` | `u16 slot, u32 must == slot.sessionId` | **slot clear** (valid flag → 0) |
 | **90** | `sub_4E693D` | `u8 code`; 0 → `u16 slot, u32 sessionId` via strategy vt+52 → **stage 18** (§13.9) | create-variant result (UserRejectCreateSession / DontHaveTMItemCreate / CantCreateRoom / NoEmptySlot) |
-| **100** | CStage fall-through → `sub_4DBE0A` (L195367) | `u16 stage` — only 11 or 20 | **stage directive**: `sub_62F96A(mgr, stage)` then the client replies **C→S 78** (lobby) or **C→S 368** (square — 5 senders: `sub_62F4B5` L495916 + four branches in `sub_5E9BA6` L431499–431536) — round G |
+| **100** | CStage fall-through → `sub_4DBE0A` (L195367) | `u16 stage` — only 11 or 20 | **stage directive**: `sub_62F96A(mgr, stage)` then the client replies **C→S 78** (lobby) or **C→S 368** (square — full sender map §13.16) — round G; **round Y ships the `[20]` branch behind `SQUARE_ENTRY=id100`, reply absorbed `squareArrival368`** |
 | **196** | lobby tail | none | refresh session-name display (`sub_66249E` loop) |
 | **208** | lobby tail | none (per-session status read from session list) | **guild-join result**: status 3 `UserBannedGuild`, 4 `GuildJoinSuccess2`, 5 `GuildWaitEndFail`, 6 `GuildReq7dayExpired`, 98 `GuildAcceptedButLimitOver` boxes (flag61 gate at end) |
 | **239** | `sub_4EA2BC` | none | session-state UI action (`this+30668=1`, panel update `sub_4F3409`) |
@@ -1054,7 +1054,7 @@ does.
     `if (u16 ≠ 0) u32`; config(1)-gated `u8,[if≠0 str]` }, refreshes the
     square UI, refetches 64 (L436882) and sends **C→S 367 (bare,
     `notes_cs_sequences.txt`)** — square-stage content; the reference
-    server never pushes 328 (stage 20 unreachable).
+    server never pushes 328 (square player-list content unmapped — stage 20 itself became reachable behind `SQUARE_ENTRY`, round Y, §13.16).
   - **Wire-layout cross-check**: `sub_4C42FB` (L174859) and the 72-fill
     writer `sub_4C4D20` (L175375–175418) both read the exact sequence
     above — including config(30) on = `u32+str` / off = `u32` only and the
@@ -1074,7 +1074,7 @@ does.
 
 **Reference-server knob**: `LOBBY_STATE=none|id78` (default `none`) — `id78` pushes the map on **every lobby entry (C→S 297)**, content policy = all connected players as `(playerSessionId → playerName)` (plausible name-provider use; the real server's trigger and content are unmapped). The reply absorbs (`lobbyState82`, `lobbyFlag365`, existing `loginState9`) are registered **regardless of the knob** (no knob for absorb-only ids).
 
-**Still open in this family**: S→C 100 `[u16 stage]` (§13.12) replies `C→S 78`/`C→S 368` — square stage unreachable. S→C 7 (channel directive `[u8≠0, u8, u32, u32≠0, u16≠0]` → `sub_4E75E8`: stores into `dword_8D2760`, then **C→S 6** `[u8 count, count×(str name, u32 id)]` session-list upload — or `PostQuitMessage` when the local gate `sub_631F28(obj,1)` fails) is characterized but unpushed: the stored channel params feed later channel UI (`sub_4741DF` L110790 indexes `dword_8D275C+64528+4×field3` when stage 11), so a push needs capture-verified field values first. The client's independent **C→S 7 `[str]`** crash-info upload (`sub_62D843` L494271, reads `CA_Crash_info.nfo`; sibling builder `sub_6589AD` reads `Crash_CA.dmp.log`) plus the paired **C→S 8** dump transfer are **absorbed** (round V, §12.6) — never sent without a crash flow.
+**Still open in this family**: S→C 7 (channel directive `[u8≠0, u8, u32, u32≠0, u16≠0]` → `sub_4E75E8`: stores into `dword_8D2760`, then **C→S 6** `[u8 count, count×(str name, u32 id)]` session-list upload — or `PostQuitMessage` when the local gate `sub_631F28(obj,1)` fails) is characterized but unpushed: the stored channel params feed later channel UI (`sub_4741DF` L110790 indexes `dword_8D275C+64528+4×field3` when stage 11), so a push needs capture-verified field values first. The client's independent **C→S 7 `[str]`** crash-info upload (`sub_62D843` L494271, reads `CA_Crash_info.nfo`; sibling builder `sub_6589AD` reads `Crash_CA.dmp.log`) plus the paired **C→S 8** dump transfer are **absorbed** (round V, §12.6) — never sent without a crash flow.
 
 ### 13.15 S→C 79 / S→C 10 channel-table push (round W)
 
@@ -1133,3 +1133,23 @@ Test vector (default one-row table, name `Channel`, twelve fields 0) — raw str
 - Echo-0 matches a **fresh install** (no file → 0). A client that already holds a `channel2_…ssd` with a foreign hash silently keeps its file — with this server's static single-row content the visible result is identical; use `id10` when guaranteed delivery matters. No new absorbs: 79/10 are S→C only and the C→S 9 echo is already `loginState9` (§12).
 
 **Tests** (`handshake.test.ts`, round W): LE stream layout against the field order above, `id79` byte-exact between id51 and id4 (echo 0 + flag + stream), `id10` byte-exact right after id4, and knob-off silence.
+
+### 13.16 S→C 100 square entry + C→S 368 square arrival (round Y)
+
+**S→C 100** `[u16 stage]` — `CStage` fall-through → `sub_4DBE0A` (L195367): **20** → `sub_62F96A(mgr, 20)` (factory builds `CSquareStage`) then `sub_62F4B5()`; **11** → `sub_62F96A(mgr, 11)` then `sub_62F476()` (= the bare C→S 78 builder, §13.14); **any other value → ignored** (no else branch). The directive runs from any stage — CLoginStage falls through to `CStage::sub_4E1393` (§12.2).
+
+**C→S 368** `[empty]` — the square mirror of C→S 78:
+
+- `sub_62F4B5` (L495910) = `sub_62D16E(dword_8D1814)` (selection-state reset) + a bare `368`. Its **five call sites** are stage-transition handlers with an identical skeleton — `if (sub_6214E5()) { sub_62F96A(…, 20); sub_62F4B5(); } else …` where `sub_6214E5()` = stage-code ∈ {120, 121} (square-channel codes, §13.13):
+  1. `sub_4DBE0A` (L195375) — the S→C 100 `[20]` branch — **unconditional** (no stage-code test);
+  2. `sub_518501` (L248429) — S→C 156 room-leave's square branch;
+  3. `sub_4C22B6` (L173061) — select-server/channel dialog accept (from `sub_5E9BA6`);
+  4. `sub_584602` (L350912) and 5. `sub_5DEEF0` (L422712) — return handlers (shop-exit family).
+- Four further ctor sites sit inside `sub_5E9BA6` (L431499/431507/431526/431536) — **`CSquareStage`'s S→C 12 handler** (`sub_5F0B15` case 12): the per-entry status fill (`u16 count` + count×u8 → `sub_65CFDB`, the §13.15 companion) followed by a `CSelectServerDlg` (stage-code 120/121) whose cancel / bad-index paths emit `368` directly.
+- Wire: **`[empty]`** at every site (no field writes).
+
+**TW reachability**: with this server's channel (34) the stage-code predicate is false, so only the **S→C 100 `[20]`** branch is inducible — the other four paths need a 120/121 square channel (capture-needed). Before round Y the tracker never reached stage 20 (documented since round Q).
+
+**Reference-server**: knob `SQUARE_ENTRY=none|id100` (default `none`) pushes `100 [u16 20]` after the POST_LOGIN block (`none`+`id100` = login → square; `id13`+`id100` = lobby → square). The reply is absorbed as **`squareArrival368`** — ungated (senders span stages 10/11/12/20), strict `[empty]` (trailing bytes → warn + skip): vacates room membership (idempotent, mirror of `lobbyArrival78`) and sets `clientStage = 20`, so the slot-stage gates and square absorbs finally see the stage. Square content (roster/objects) is unmapped — the square renders empty; the square-stage packet family (366/367/373–380/382) stays unabsorbed (no evidenced TW-flow trigger).
+
+**Tests** (`handshake.test.ts`, round Y): byte-exact `100 [u16 20]` after id4 and in order after `POST_LOGIN=id13` (`[13, 100]`), 368 absorb with a tracker proof (a `[12,18]`-gated id then reports `client stage 20` in its drop warn), knob-off silence while the absorb stays registered, malformed-368 warn leaves the tracker untouched.
