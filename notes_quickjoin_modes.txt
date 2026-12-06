@@ -1,0 +1,71 @@
+Task M — quick-join mode enum (flag61 registry) + square C→S 391 (round M)
+============================================================================
+All line refs = CA.exe.c (Hex-Rays decompile).
+
+A. MODE SOURCE (sub_4E86E4, L206437 — the ONLY C→S 77 builder)
+----------------------------------------------------------------
+  if (sub_6550AD(61))              // flag61 = autojoin-type picker config
+    mode = sub_438F32(dword_8D1ACC + 340);   // registry slot (settings mgr)
+  else
+    mode = (a2 != nullptr) ? 2 : 8;          // cmd2015 QuickJoin → 2,
+                                             // cmd2012 AutoJoin  → 8
+  payload: u8 count(sub_66249E session/user list), count×u8 state run
+           (sub_4E865F, 12-substitution like80), u8 mode.
+
+B. REGISTRY (dword_8D1ACC = settings/registry manager; +340 = autojoin type)
+--------------------------------------------------------------------------
+- Write: CSelectAutoJoinTypeDlg item-activate sub_4952E4 (L136646):
+    dword_8D1ACC+340 = items[idx].dword0   (48-byte item stride, value at +0)
+  then, if stage==11, immediately calls sub_4E86E4(lobby, nullptr) — the
+  picker auto-fires the quick-join; stage==20 → sub_5E9A2E (square, →391).
+- Items: sub_495DDF(this, value, …, label, …) pushed by sub_495E96 —
+  EIGHT entries, value 0..7, string-table labels:
+    0 CreateDlgGameTypeAll        4 CreateDlgGameTypeRehab
+    1 CreateDlgGameTypeDefault    5 CreateDlgGameTypeHedgehog
+    2 CreateDlgGameTypeNpcBattle  6 CreateDlgGameTypeFlagHunt
+    3 CreateDlgGameTypeAIBattle   7 CreateDlgGameTypeTimeBomb
+- Range proof: CPlayGameDlg::sub_5F318A (L438833) switch(registry)
+  { case 0..7: …; default: return } — only 0..7 are valid.
+- Openers: lobby cmd 2013 (flag61-gated, CLobbyStage L210175) and
+  CPlayGameDlg button 6002 (L438804) — both construct
+  CSelectAutoJoinTypeDlg (positions 479,99 / 488,247).
+- Note: value 2 is context-dependent — flag61 off + cmd2015 → 2 =
+  "QuickJoin default"; flag61 on + picker → 2 = NpcBattle. The wire byte
+  alone does not disambiguate; the server treats every mode as quick-join.
+
+C. SQUARE COUNTERPART — C→S 391 [u8 mode]
+-------------------------------------------
+- sub_5E9A2E (L431383, CSquareStage): once-flag this+3053; sends
+  391 [u8 = dword_8D1ACC+340] (same registry byte as77's flag61 mode).
+- Senders (census: 391 ×1 at L431392 = the ctor site):
+    * square dialog button 6001 → sub_5ED03F L434226
+    * type picker item-activate at stage 20 → sub_4952E4 L136669
+- Reply: NOT evidenced — the pending flag (this+3053) mirrors sub_4E86E4's
+  VT+252 pending, but no capture pins the answer → absorb-only.
+- Gate: ungated — our tracker never reaches stage 20 (no square-entry
+  packet is mapped; POST_LOGIN=id13 lets the CLIENT pick 11 vs 20), so a
+  [20] scope would drop every real sender.
+
+D. SERVER CHANGES
+-----------------
+- dispatch.ts 77: knob-on now quick-joins on ANY mode (was mode∈{8,2};
+  flag61 modes 0..7 previously fell into the legacy ROOM_LEAVE branch —
+  wrong per the only-builder evidence). Comment documents the enum.
+- dispatch.ts new: register(391, "squareAutoJoin391") — u8 mode, strict
+  tail, info/warn, ungated, no response.
+- config.ts: ROOM_QUICKJOIN header — any mode + 391 note.
+- tests: +2 → "flag61 mode 5 still quick-joins → 84" and
+  "squareAutoJoin391 absorbs / malformed warns" → 135 total.
+- PROTOCOL §13.11: mode-source table, picker enum table, C→S 391
+  paragraph, row77 + cmd2012/2015 notes, L372 count.
+- README: ROOM_QUICKJOIN knob row, not-yet bullet (mode gap closed;
+  mode-as-filter left open — no room-side type field on the wire), new
+  round-M bullet, test count.
+
+E. OPEN
+-------
+- mode as a game-type FILTER: the mapped wire model has no room-side
+  game-type field (create75's "modes" = per-record state run with the
+  12-substitution, NOT this enum) → a real filter needs a capture.
+- What the real server answers square's 391 (pending flag ⇒ some reply).
+- CPlayGameDlg/other square ids nearby (392 ×1, 394 ×2 in census) unmapped.

@@ -188,7 +188,7 @@ export function registerLobbyHandlers(
     roomList: RoomListMode;
     roomName: string;
     roomLeave: RoomLeaveMode;
-    /** C→S 77 quick-join branch (§13.11) — mode 8/2 → S→C 84 when enabled. */
+    /** C→S 77 quick-join branch (§13.11) — any mode → S→C 84 when enabled (round M). */
     roomQuickJoin: RoomQuickJoinMode;
     /** C→S 67 room-detail request → S→C 86 seat body (§13.7/§13.8). */
     roomDetail: RoomDetailMode;
@@ -437,11 +437,15 @@ export function registerLobbyHandlers(
   );
   // 77 = u8 count, count×u8, u8 mode (§13.8/§13.11). Round-G evidence: the
   // ONLY 77 builder is `sub_4E86E4` (L206437), called exclusively from
-  // quick-join senders — lobby commands 2012 AutoJoin (mode 8) / 2015
-  // QuickJoin-MM (mode 2), the autojoin-type dialog, and S→C 239's pending
-  // branch — so mode 8/2 = quick-join request when ROOM_QUICKJOIN is on
-  // (answer S→C 84, §13.11). Other modes and the knob-off default keep the
-  // original ROOM_LEAVE=id156 model (S→C 156 → sub_518501 → stage 11).
+  // quick-join senders — lobby commands 2012 AutoJoin / 2015 QuickJoin, the
+  // autojoin-type dialog, and S→C 239's pending branch. Mode byte (round M,
+  // §13.11): flag61 off → 8 (cmd2012) / 2 (cmd2015); flag61 on → the picker
+  // registry value dword_8D1ACC+340 ∈ 0..7 (0 All, 1 Default, 2 NpcBattle,
+  // 3 AIBattle, 4 Rehab, 5 Hedgehog, 6 FlagHunt, 7 TimeBomb — labels from
+  // CSelectAutoJoinTypeDlg::sub_495E96). ANY mode is a quick-join request
+  // when ROOM_QUICKJOIN is on (the only 77 builder is the quick-join
+  // family); the knob-off default keeps the original ROOM_LEAVE=id156 model
+  // (S→C 156 → sub_518501 → stage 11).
   // The client's OWN leave path sends C→S 78 instead (handler below).
   dispatcher.register(
     77,
@@ -454,7 +458,7 @@ export function registerLobbyHandlers(
       conn.log.info(
         `${conn.ip} C→S 77 roomLeave77: sessions=[${sessions.join(",")}] mode=${mode}`,
       );
-      if (roomQuickJoin !== "none" && (mode === 8 || mode === 2)) {
+      if (roomQuickJoin !== "none") {
         // Quick-join (§13.11): pick the lowest empty password-less room.
         // Stage gate keeps the sender in the lobby — the joiner is excluded
         // from the members broadcast exactly like a76 join.
@@ -510,6 +514,29 @@ export function registerLobbyHandlers(
     },
     [11, 12],
   );
+
+  // C→S 391 = square-stage auto-join (round M, §13.11): the same
+  // autojoin-type registry byte as77's flag61 mode (dword_8D1ACC+340, 0..7).
+  // Senders: CSquareStage button6001 (sub_5ED03F L434226) and the type
+  // picker's item-activate at stage 20 (sub_4952E4 L136669) — both funnel
+  // through sub_5E9A2E (once-flag this+3053). Reply NOT evidenced (the
+  // pending flag suggests one, but no capture pins it) → absorb-only.
+  // Ungated: the tracker never reaches stage 20 (no square-entry packet is
+  // mapped), so a [20] scope would drop every real sender.
+  dispatcher.register(391, "squareAutoJoin391", (conn, reader) => {
+    try {
+      const mode = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 391 squareAutoJoin391: mode=${mode}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 391 squareAutoJoin391: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  });
+
   // 78 = lobby-arrival sync (§13.11): the bare C→S 78 (`sub_62F476`, L495896)
   // is sent on EVERY stage→11 transition — S→C 156's handler, the local leave
   // command path (CGameStage → sub_518501), chatting/exchange exits, and the

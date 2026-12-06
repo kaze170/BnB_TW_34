@@ -1420,7 +1420,7 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
   });
 
   // — round G: lobby-arrival sync (78) + quick-join (77→84) ————————————————
-  // Evidence: the only C→S 77 builder is the quick-join sender (mode 8/2);
+  // Evidence: the only C→S 77 builder is the quick-join sender (any mode);
   // the client's own leave sends bare78 on every stage→11 arrival (§13.11).
 
   test("C→S 78 lobby arrival vacates the room and broadcasts id89", async () => {
@@ -1561,6 +1561,65 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
       expect(lines.some((l) => l.includes("ignored: client stage"))).toBe(false);
     } finally {
       a?.close();
+      harness.stop();
+    }
+  });
+
+  test("ROOM_QUICKJOIN=success: flag61 mode 5 (Hedgehog) still quick-joins → 84", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness(
+      { postLogin: "id13", roomList: "single", roomQuickJoin: "success" },
+      log,
+    );
+    let a: ClientSim | null = null;
+    try {
+      a = await enterClient(harness, log, true);
+      // flag61 on: mode = picker registry value (dword_8D1ACC+340 ∈ 0..7) —
+      // any mode is the quick-join request (round M, only-77-builder evidence).
+      a.sendPacket(77, (w) => {
+        w.u8(0);
+        w.u8(5); // CreateDlgGameTypeHedgehog
+      });
+      const r = await a.nextPacket();
+      expect(r.id).toBe(84);
+      expect(r.reader.u8()).toBe(0);
+      expect(r.reader.u16()).toBe(0);
+      expect(r.reader.u32()).toBe(1);
+      expect(r.reader.u8()).toBe(0);
+      expect(r.reader.u8()).toBe(0);
+      expect(r.reader.remaining).toBe(0);
+      await Bun.sleep(50);
+      expect(
+        lines.some((l) => l.includes("ROOM_QUICKJOIN=success pushed 84 slot=0 sessionId=1 mode=5")),
+      ).toBe(true);
+      expect(harness.rooms.get(0)?.members.size).toBe(1);
+    } finally {
+      a?.close();
+      harness.stop();
+    }
+  });
+
+  test("squareAutoJoin391: mode absorbed, malformed warns, no response", async () => {
+    const { lines, log } = captureLog();
+    const harness = startHarness({ postLogin: "id13" }, log);
+    let c: ClientSim | null = null;
+    try {
+      c = await enterClient(harness, log, false);
+      // square auto-join (sub_5E9A2E): same registry byte as77's flag61 mode
+      c.sendPacket(391, (w) => w.u8(5));
+      // malformed: empty payload → u8 overrun → warn, connection kept
+      c.sendPacket(391, () => {});
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 391 squareAutoJoin391: mode=5"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareAutoJoin391: malformed"))).toBe(true);
+      const back = await Promise.race([
+        c.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent"); // reply not evidenced → absorb-only
+      expect(c.isConnected()).toBe(true);
+    } finally {
+      c?.close();
       harness.stop();
     }
   });

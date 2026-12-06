@@ -88,7 +88,7 @@ export class RoomRegistry {
   }
 
   /**
-   * Quick-join target (C→S 77 mode 8/2 → S→C 84, §13.11): the lowest **empty,
+   * Quick-join target (C→S 77 any mode → S→C 84, §13.11): the lowest **empty,
    * password-less** room — empty matches the client's CantFindEmptyRoom error
    * semantics; password-less because quick-join carries no password (server
    * policy, not client-evidenced). null → 84 [u8 2].

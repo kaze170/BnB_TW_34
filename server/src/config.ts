@@ -58,12 +58,15 @@
  *                                 its own leave path sends C→S 78 instead — the lobbyArrival78
  *                                 handler below vacates membership on 78.
  *   ROOM_QUICKJOIN      none | success | fail             (default none — §13.11)
- *                        none   → C→S 77 mode 8/2 falls through to ROOM_LEAVE (legacy model)
- *                        success→ mode 8 (AutoJoin NM) / 2 (QuickJoin-MM) = quick-join:
+ *                        none   → any C→S 77 falls through to ROOM_LEAVE (legacy model)
+ *                        success→ ANY mode = quick-join (round M: flag61 off → 8/2,
+ *                                 flag61 on → picker enum 0..7 — the only 77 builder
+ *                                 sub_4E86E4 is the quick-join family):
  *                                 lowest empty password-less room → member added, stage 12,
  *                                 S→C 84 [u8 0, u16 slot, u32 sessionId, u8 0, u8 0] (+88
  *                                 members broadcast); none open → 84 [u8 2] CantFindEmptyRoom
  *                        fail   → always 84 [u8 2] CantFindEmptyRoom
+ *                                 (square's counterpart C→S 391 [u8 mode] is absorb-only)
  *   ROOM_DETAIL         none | success | fail             (default none — PROTOCOL.md §13.7/§13.8)
  *                        none   → C→S 67 (room-detail request) is only logged
  *                        success→ validate u16 roomNo + u32 sessionId against the

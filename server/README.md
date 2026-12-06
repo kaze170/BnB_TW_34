@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 133 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 absorb + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 135 tests (crypto vectors + full TCP handshake + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -43,7 +43,7 @@ Configuration (environment variables, see `src/config.ts`):
 | `ROOM_LIST` | `none` | room-list pushes (PROTOCOL.md §13.7): `none` = no 85/88/89 traffic (creates still register); `single`/`multi` = **seed size** 1/3 — first lobby entry (C→S 11) seeds open rooms (slot 0 / slots 0..2, names `ROOM_NAME` / `` `${ROOM_NAME} ${slot}` ``), and **every** entry then pushes S→C 85 for all known rooms in slot order (+18 pwd flag 1 for password rooms, +33 members / +39 capacity=8 so the join button enables via `sub_4E3AC9`); member changes broadcast 88 mask `0x004` (`+33`) and room deletion (solo leave / disconnect vacate) broadcasts 89 (sid-guarded clear) to lobby peers |
 | `ROOM_NAME` | `Room` | room-name base for `ROOM_LIST` seeds: `single` uses it verbatim, `multi` appends ` 0`/` 1`/` 2` |
 | `ROOM_LEAVE` | `none` | **legacy 77 path** (PROTOCOL.md §13.8/§13.11): `none` = log only (tracker + membership stay); `id156` = vacate membership (room deleted when the last member leaves — disconnects **and C→S 78 lobby arrivals vacate too**) + S→C 156 `[empty]` → client returns to lobby (CGameStage → `sub_518501` → stage 11) and the tracker sets stage 11. Round G: the real client's own leave sends **C→S 78** instead of 77 (handled by `lobbyArrival78`), and its 77 is the quick-join request — see `ROOM_QUICKJOIN` |
-| `ROOM_QUICKJOIN` | `none` | C→S 77 quick-join branch (PROTOCOL.md §13.11 — mode 8 = AutoJoin NM / 2 = QuickJoin-MM; the only 77 builder `sub_4E86E4` is called only from autojoin senders): `none` = fall through to `ROOM_LEAVE` (legacy model); `success` = pick the lowest **empty password-less** room → member added, stage 12, S→C 84 `[u8 0, u16 slot, u32 sessionId, u8 0, u8 0]` + id88 members broadcast (joiner excluded); no open room → 84 `[u8 2]` CantFindEmptyRoom (stage unchanged); `fail` = always 84 `[u8 2]` |
+| `ROOM_QUICKJOIN` | `none` | C→S 77 quick-join branch (PROTOCOL.md §13.11 — **any mode**: flag61 off → 8 AutoJoin / 2 QuickJoin, flag61 on → picker enum 0..7 (All/Default/NpcBattle/AIBattle/Rehab/Hedgehog/FlagHunt/TimeBomb); the only 77 builder `sub_4E86E4` is called only from autojoin senders): `none` = fall through to `ROOM_LEAVE` (legacy model); `success` = pick the lowest **empty password-less** room → member added, stage 12, S→C 84 `[u8 0, u16 slot, u32 sessionId, u8 0, u8 0]` + id88 members broadcast (joiner excluded); no open room → 84 `[u8 2]` CantFindEmptyRoom (stage unchanged); `fail` = always 84 `[u8 2]` |
 | `ROOM_DETAIL` | `none` | C→S 67 room-detail request `u16 roomNo, u32 sessionId` → S→C 86 (PROTOCOL.md §13.7/§13.8; senders = lobby cmd 2600+i `sub_4E3EEB` + row action `sub_4E70F2`): `none` = log only; `success` = validate slot+sid → `86 [u8 1, 8×seat, u32]` where each occupied seat is `u8 1, u8 0, str name, u16 0, u8 0, u8 0` (member insertion order = seat order; empty seats = `u8 0`; player names empty — game-logic layer) and the trailing u32 = 0 (unnamed); invalid slot/sid → `86 [u8 0]` NotValidRoomInfo; `fail` = always `86 [u8 0]` |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
@@ -83,8 +83,9 @@ Configuration (environment variables, see `src/config.ts`):
 - **lobby arrival + quick-join** (round G, §13.11): **C→S 78** (bare — the real
   client's only leave signal, sent on every stage→11 arrival) vacates membership and
   broadcasts 88/89 via the notifier (gate `[11,12]`; a lobby no-op just logs).
-  **C→S 77** mode 8/2 (the sole 77 builder `sub_4E86E4` is called only from
-  AutoJoin cmd 2012 / QuickJoin-MM 2015 / the autojoin dialog / S→C 239) with
+  **C→S 77** any mode (round M; the sole 77 builder `sub_4E86E4` is called only
+  from AutoJoin cmd 2012 / QuickJoin 2015 / the autojoin dialog / S→C 239 —
+  flag61-off defaults 8/2, flag61-on picker enum 0..7) with
   `ROOM_QUICKJOIN=success` picks the lowest empty password-less room → member +
   stage 12 + **S→C 84** `[0, u16 slot, u32, u8 0, u8 0]` + members broadcast;
   none open (or `fail`) → `84 [u8 2]`. Knob `none` keeps the legacy
@@ -138,6 +139,16 @@ Configuration (environment variables, see `src/config.ts`):
   16/17) then room strategy (L·T tail-only, no `C` byte), 84 stage mirrors
   the room (exchange → 16), 86 writes 12 seats for exchange rooms
   (sub_4F0EB2 loops 12) vs 8. No new knob — strategy comes from evidence.
+- **quick-join mode enum + square auto-join** (round M, §13.11): C→S 77's mode
+  byte = flag61-off defaults `8`/`2` (cmd2012/2015) or, with the autojoin-type
+  picker enabled, the registry value `dword_8D1ACC+340` ∈ **0..7** (All, Default,
+  NpcBattle, AIBattle, Rehab, Hedgehog, FlagHunt, TimeBomb — labels from
+  `CSelectAutoJoinTypeDlg::sub_495E96`; written by item-activate L136646). The
+  only 77 builder is the quick-join family, so **any mode** now quick-joins when
+  `ROOM_QUICKJOIN≠none` (previously only 8/2 — flag61 modes fell into the legacy
+  leave). Square's counterpart **C→S 391 `[u8 mode]`** (`sub_5E9A2E`, same
+  registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated — the
+  tracker never reaches stage 20; reply not evidenced).
 - **room model** (`src/rooms.ts`): `RoomRegistry` mirrors the client's 560-slot vector —
   lowest-free-slot allocation, monotonic (never-reused) sessionIds, password storage,
   membership sets, `findQuickJoin` (empty + password-less, lowest slot); `vacate` on
@@ -181,9 +192,11 @@ Configuration (environment variables, see `src/config.ts`):
   trigger — 85 covers full updates), the remaining **88** mask bits (name /
   password / locked — no evidenced server trigger in the mapped flows; only member
   count `0x004` fires),
-  quick-join modes beyond 8/2 (flag61 autojoin-type registry values), S→C 78/100
-  pushes (their client-side effects are mapped in §13.11 but no server flow needs
-  them yet), and per-room member kick/owner rules (membership is a plain set).
+  S→C 78/100 pushes (their client-side effects are mapped in §13.11 but no server
+  flow needs them yet), and per-room member kick/owner rules (membership is a plain
+  set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
+  mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*
+  still needs a real-server capture (no room-side type field exists on the wire).
 - **Three-table receive pipeline** (§10 item 5 / §12.2): the client's general →
   game table → stage VT+184 chain is the client's S→C path, mapped in
   `notes_dispatch_tables.txt`; the server mirrors it on the C→S side with
