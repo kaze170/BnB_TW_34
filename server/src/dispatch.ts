@@ -1012,7 +1012,7 @@ export function registerLobbyHandlers(
       if (profile73 === "auto") {
         if (target === conn.playerName) {
           // Session slot = insertion order among connected peers (TW solo
-          // evidence: dword_8D1934 registry index a8 = 0; multi-player slot
+          // evidence: dword_8D1810 registry index a8 = 0; multi-player slot
           // population is unaudited — §13.3).
           const a8 = Math.max(0, [...peers].findIndex((p) => p === conn));
           conn.sendPacket(73, (w) => writeId73(w, { a7: 1, a8, key: target }));
