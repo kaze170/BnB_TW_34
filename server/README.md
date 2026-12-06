@@ -161,9 +161,9 @@ Configuration (environment variables, see `src/config.ts`):
   registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated — the
   tracker never reaches stage 20; reply not evidenced).
 - **census-gap triage + two more absorbs** (round N): diffing
-  [`notes_c2s_census.txt`](notes_c2s_census.txt) (183 C→S ids) against the
+  [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids) against the
   dispatcher found 146 unhandled ids — characterized in
-  [`notes_census_gaps.txt`](notes_census_gaps.txt). Two fire inside mapped
+  [`notes_census_gaps.txt`](../notes_census_gaps.txt). Two fire inside mapped
   flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
   prelude `sub_4DE3F0` sends before every type-1 66 session click) and the
   opposite-direction **C→S 83** `[str,str]`/`[str,str,u8,u8]`
