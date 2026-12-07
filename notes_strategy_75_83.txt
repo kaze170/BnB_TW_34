@@ -107,7 +107,7 @@ G. Strategy resolution (no new knob — decision 16)
 
 H. Passages found in passing (documented + the seat bound implemented)
 ----------------------------------------------------------------------
-  Exchange room-detail reader sub_4F0EB2 (L212905+, right after sub_4F0D01):
+  Exchange room-detail reader sub_4F0EB2 (L212867, right after sub_4F0D01):
   uses the same helpers as Normal vt+28 (sub_494C27 per seat, sub_49472F
   trailing u32) but loops **12 seats**, not 8 — Exchange's id86 body. The
   server's ROOM_DETAIL reply now writes 12 seat slots for exchange rooms,

@@ -153,7 +153,7 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
 ------------------------------------------------------------------
 - sub_4DC534 (L195975) has NO CALLERS — it is a flag7-gated state setter
   (sub_676ED8(cfg,7) → dword_8D1ACC+36=1), not the roster registrar.
-- sub_4DC567 (L195987) = the known S→C 237 handler (notes_dispatch_tables
+- sub_4DC567 (L195989) = the known S→C 237 handler (notes_dispatch_tables
   .txt / notes_handler_reads.txt): count×[u16,u8,u8,u8] state fill into
   dword_8D181C with mgr1814 begin/end — no name strings.
 - Name carriers located so far: the S→C 78 field map ([u32 key, str value],

@@ -75,7 +75,7 @@
      sub_66CD65 (if dword_8D2768)
      sub_59A573 (if dword_8D89E8)
      sub_59407A (if dword_8D89EC)
-     sub_4781F (if dword_8D29F8) -> sub_47816F
+     sub_47816F (if dword_8D29F8)
      sub_646DB8 (if flag17 & dword_8D8EB0)
   -- still unresolved: 1
      L199889 sub_4E1393 conds=[]
