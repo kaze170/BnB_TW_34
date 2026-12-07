@@ -130,7 +130,7 @@ H. CONFIG READERS behind config(4)/config(7) — round BX
     sub_655106(N) = !sub_655057(N)). sub_655101(N) has NO body printed
     in the dump, but every observed key {1,2,4,5,8,9,12,16,17,64,74,
     76,80,82} decomposes into {1,2,4,8,16,64} -> a truthy test
-    consistent with a SECOND bitmask field (UI mask); ~200 call sites.
+    consistent with a SECOND bitmask field (UI mask); 234 call-site lines.
   * map lookups: sub_6550AD(N) -> sub_654FE8 (int value, absent -> 0).
 - config(4) here = sub_655101(4): routes which profile field feeds
   control+3960 (a11 id/name when ON — line 47; a17 nickname when OFF —

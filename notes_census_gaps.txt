@@ -84,7 +84,8 @@ B. NOT ABSORBED — triggers our server never sends
     CGlobalButtonDlg::sub_476C70 command 6012, gated config map key52
     (sub_6550AD(52)); sub_482D39 sends *(this+90) (selected row) from
     CSpecialTournamentMatchTableElim::sub_48367E commands 0x443/0x444
-    and 1094..1099 (row = a2-1093). Both are UI-selection announces.
+    (±5 nudge) and 0x445..0x449 = 1093..1097 (row = a2-1093 ∈ 0..4).
+    Both are UI-selection announces.
 - In-match game logic (left to the game-logic layer):
   109 ×5 (CGOGameBomb/CGOGameBomber GO sync + sub_51A58A/sub_44BDB6/
   sub_452B96 [u16,u8,u8,u16(300),…]), 113-159 bulk (13/21-site families =
@@ -117,7 +118,7 @@ C. OPEN QUESTIONS
   for the client side):
   * 105 = CUserRestrictDlg confirm: builder sub_488713 (L127223) =
     [str(this+7652), u16 period v25 ∈ {1021..1025} (fallback 1024),
-    u8, str, (u8 if config map key32 ∧ *(this+476)==4)] + follow-up
+    u8, str, (u8 written iff config map key32 ≠ 0, value = (*(this+476)==4))] + follow-up
     C→S 364 when v25 != 1021. Sent on WM_KEYDOWN/Enter (sub_488C21
     a2==256 ∧ a3==13) or control id 1 (sub_488C52).
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
