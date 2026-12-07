@@ -24,7 +24,7 @@ npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 npm start                   # bun src/index.ts  → listens on 0.0.0.0:3838
 ```
 
-Configuration (environment variables, see `src/config.ts`):
+Configuration (environment variables, see `src/config.ts`; the 4-class hardcode inventory — protocol constants / knobs / asserted-silent baselines / test pins — is in `notes_hardcodes.txt`):
 
 | var | default | meaning |
 |---|---|---|

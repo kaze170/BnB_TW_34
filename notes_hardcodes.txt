@@ -1,0 +1,73 @@
+# Hardcode inventory — 4-class classification (rounds BB–BW; persisted round BX)
+# Every line below was re-grepped against the working tree before writing.
+# Class 1 = protocol constants (wire-true, no knob possible)
+# Class 2 = knobbed (operator-tunable)
+# Class 3 = behavioral analogs (asserted-silent baselines in tests)
+# Class 4 = test/client-sim constants (safe to pin)
+
+## 1. Protocol constants (no knob; client binary dictates)
+- TCP send degree = 2 for every send ctor; degree-3 serializer case exists
+  only for S→C frames; UDP passes 0 — PROTOCOL.md L93 (sites L408246,
+  L449576, L449595/449601, L449636, case 3u at L710613).
+- Connect-phase consts: recv-const 102, send-const 192, xor-const 231,
+  recvSeed/sendSeed 40/40, step 3 — PROTOCOL.md L46 (sub_661453 L541411).
+- Normal-frame stamping: server stamps S→C with +102, verifies C→S with
+  +192 — PROTOCOL.md L264.
+- Slot-vector stride: 560, 1049 in ladder mode — PROTOCOL.md L451; id64
+  page stride same pair (L547: (obj+1047 + a2) u16 writer sub_720A60).
+- Greeting stamp derive: row ∈ 0..15, B = ((row + 231) & 0xFF) ^ 142 —
+  server/src/protocol/greeting.ts L14-15, L35-38.
+- AES step K = 0x63CAACE3, K0 = seed ^ 0x53351D9C — PROTOCOL.md L142;
+  CRC32 poly 0x04C11DB7 (d1 only) — L169.
+- Stage dispatcher VT: true base 0x8089D4, dispatcher = +184 (label
+  0x8089C0+204 == base+184) — PROTOCOL.md L482; CPrepareStage vftable
+  address 0x80A328 (binary comment CA.exe.c L228476).
+- Greeting frame on the wire = 14 B (T = P+3, P = BE16@1 = 11): observed
+  `69 00 0b 00 00 00 00 22 00 00 00 00 00 00` — boot-smoke verified (BR);
+  layout PROTOCOL.md §3.1 (stamp, BE16 P, payload, no CRC, degree 0).
+
+## 2. Knobbed — 29 env settings (README.md L31-59 table)
+- config.ts env call sites: 29 unique keys — re-derived set equality
+  this round: config.ts keys == README table keys (both 29, diff = {}).
+  (Round-BW shorthand "env31" = these 29 calls + the 2 `process.env`
+  reads inside the envStr/envInt helpers at config.ts L281/L286.)
+- Validation is hard-fail: ROOM_JOIN must be none|success|fail —
+  config.ts L313-315 ('maybe' → process exit 1, verified round BS).
+- First two reads ROW (L301) and SERVER_LIST (L303) are still knobs
+  (row = greeting S-box row; SERVER_LIST noop|self).
+- Knob-default baseline test: server/test/config.test.ts asserts all 29
+  defaults (BR boot smoke: 29 defaults).
+
+## 3. Behavioral analogs — asserted silent (behavioral baselines)
+- server/test/handshake.test.ts:
+  L360 "postLogin=none (default) sends nothing after 51";
+  L419 "postLobby=none (default): 297 is logged but nothing is pushed";
+  L815 "ROOM_JOIN=none (default): 76 is logged but nothing is pushed";
+  L992 "ROOM_CREATE=none (default): 75 is logged raw but nothing is
+  pushed"; silent-watch helper pattern at L193/L365/L430/L690
+  (`Bun.sleep(150) → "silent"`).
+- These pin the no-push behavior for unconfigured features — changing an
+  absorb to always-push would break them (they are the guard).
+
+## 4. Test/client-sim constants (safe to pin)
+- clientSim recvSeed: 40 initially, 43 once greeting processed (40 → 43
+  = one recv increment) — server/test/clientSim.ts L22, L57.
+- Greeting row vectors 0..15 with derived B — greeting.ts L35-38 used by
+  handshake tests.
+- Coverage list (what the pinned shapes exercise): README.md L17 —
+  crypto vectors, handshake, id4 login, invite21/userSelect71/
+  heartbeat13/crashInfo7/crashDump8, POST_LOGIN, POST_LOBBY, ROOM_JOIN
+  3×76 shapes, ROOM_CREATE, id0 timeout, stage scopes, ROOM_LIST
+  seed/list/broadcast + 88/89, ROOM_LEAVE, quick-join 77→84, lobby
+  arrival 78, room-detail 67→86, state-sync 73/80/66, profile 292,
+  squareAutoJoin 391, sessionClick 305, prepareCmd83, slot-stage
+  85–104, strategy 75/82/83/84/86, roster 64→72, invite 21→24, profile
+  answer 66→73, roster-refresh 316, lobby-state 78, env validation,
+  group3 240, config(30), square 100→368/328/367, group-2 79→69,
+  registry units, slot-push builders, disconnect cleanup.
+- Verified this round: `tsc --noEmit` 0; `bun test` 197/0/5083.
+
+## Cross-refs
+- Knob table: server/README.md L31-59; validation: server/src/config.ts.
+- Protocol constants: PROTOCOL.md §3 (frames), §4 (crypto), §7.4 (bit5).
+- Asserted-silent: server/test/handshake.test.ts (see class 3 lines).
