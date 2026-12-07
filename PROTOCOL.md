@@ -200,11 +200,13 @@ Payload = `[u16 masked ID][fields…]`. Field primitives (degree 1–3 unless no
 | primitive | wire layout | decompile |
 |---|---|---|
 | u8 / u16 / u32 | masked per §4.4 | `sub_7213F0`/`721480`/`721510`, readers `sub_7228C0`/`722920`/`722990` |
-| **string** (`str`) | `BE16 len ^ 0xA569` + chunk-masked bytes | write `sub_720AD0`→`sub_722DC0`, read `sub_723410` (cursor `sub_723740`) |
+| **string** (`str`) | `BE16 len ^ 0xA569` + chunk-masked bytes | write `sub_720AD0`→`sub_722DC0`, read `sub_723410` (cursor `sub_723740`) — the common S→C handler chain is the parallel `sub_723680`/`sub_7236A0`→`sub_7231A0` (§13.7), also `this+7`; **both** recv chains verified real (round BD) |
 | **buffer** (`buf`) | chunk-masked bytes, **no length** (caller writes length first) | write `sub_720B20`→`sub_721620` (raw src+size) or `sub_720B50` (stream src — send-side only: `CSendPacketBase`,3 send-vtable slots, direct callers = UDP id9/id11 builders L246804/L250866), read `sub_722A50`→`sub_721B80` (recv twin of `sub_720B20` — `this+7` cursor, explicit `Size`, bounds+degree switch; the length itself comes from the caller's scalar reader). *Round BC correction: the earlier "read `sub_720B50`" attribution was a direction misfile — `sub_720B50` never appears on a receive path (r19 doubt adjudicated)* |
 | **stream** | `BE32 len ^ 0x96CA5395` + chunk-masked bytes, `cursor += len+4` | write `sub_7216B0`, read `sub_722A70`→`sub_721BE0`→`sub_721B00`/`721B80` |
 | **keyed string** (`strX`) | `BE16 len ^ 0xA569` + XOR-cipher bytes (§4.2, seed = key arg) | write `sub_720AF0`→`sub_722EE0`, read `sub_723570` (XOR-decode via `sub_720FB0`, key arg; id31 keys: 287454020 / 1144201745) |
 | plain u16/u32 (deg0) | BE, unmasked | `sub_6F2620`/`sub_6F2630`, readers `sub_6F2720`/`sub_6F2730` |
+
+Round BD direction note: send-side wrappers live on `CSendPacketBase` (cursor `this+6`, degree `this+7`, data/capacity `this+2`); receive-side wrappers use `CReceivedPacketBase` (cursor `this+7`, degree `this+8`, data `this+3`) — the cursor field alone identifies direction, which is how the r19 buffer-row misfile was caught.
 
 Compact C→S sequences per id: `notes_cs_sequences.txt` (`SEND` = caller flushes). S→C handler field orders: `HANDLER READ SEQUENCES` in `notes_handler_reads.txt`.
 
