@@ -196,3 +196,18 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
    reactions = C→S 64 refetch + bare C→S 367). Still open: join-broadcast to
    existing square occupants (capture-needed, asserted silent), square
    objects/positions, and the 366/373–380/382 family.
+
+Round BU — census site re-audit (strict CSendPacket ctor sweep)
+===============================================================
+Re-ran the full ctor sweep over CA.exe.c and strict-verified all 380 cited
+sites (each line must contain a CSendPacket::possible_ctor_or_dtor call
+carrying that id): 379 valid, ONE defect found and fixed —
+- the old first line `1 1 588088` was stlp facet noise (L588088 =
+  stlp_std::moneypunct::possible_ctor_or_dtor_3(v27, 1)); id1 is S→C only
+  (server list, SERVER_LIST=self — connection.ts; no `1:` line in
+  notes_cs_sequences.txt, and no CSendPacket id1 ctor exists anywhere);
+- replaced with `0 1 488104` — C→S id0's real build site (sub_626F1D,
+  §7.1, PROTOCOL.md L269 cites the same line), which the original id
+  filter had dropped.
+Totals unchanged: 206 ids / 380 sites (PROTOCOL.md §10 census claim holds).
+Tight id-set diff after the swap: ctor ids == census ids, empty both ways.
