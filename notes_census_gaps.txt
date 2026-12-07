@@ -174,13 +174,17 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
    S→C 296/298 prompt the fetch via sub_59A573 but hit the same gate).
    Still open: group3 (240) server-side push event capture-needed —
    round AA mapped its consumers (lobby-enter refresh + userid lookup,
-   no client fetch exists); group4 (256) TW no-op while the session list
+   no client fetch exists); round BB ships the evidenced analog behind
+   ROSTER_GROUP3=push (cap-3, PROTOCOL.md §13.13 — real event still
+   uncaptured). group4 (256) TW no-op while the session list
    is 0, roster refresh-on-presence (CLOSED round S:
    PROFILE_73=auto answers C→S 66 with the full MyPage/UserPage-73 body —
    self a7=1 arms dword_8D89E8 — and LOBBY_ROSTER=push sends bare S→C 316
    to stage-11 peers on entry/departure/disconnect; POST_LOBBY=id73 `[u32 0]`
    stays a push-path test knob with the NotRegisteredId caveat),
-   config(30) default (capture needed), and the roster-row-click → mgr1814
+   config(30) default (capture needed; round BB ships CONFIG_30=off|on —
+   default off = the absent-key byte-exact form, PROTOCOL.md §13.13), and
+   the roster-row-click → mgr1814
    triple store (post-R scan: no CUserMap reader co-occurs with the triple
    setters; all located sid sources are server-provided — S→C 90 vt+52 /
    24-accept / room slot / chat pushes — so the uniform sessionId fill
