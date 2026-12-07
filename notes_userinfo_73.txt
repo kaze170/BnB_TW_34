@@ -85,7 +85,9 @@ D. PAIRING VERDICT (66 ↔ 73 ↔ 292)
   reads → real client shows "NotRegisteredId" box: knob = push-path
   test only (documented §13.2/README/config).
 
-E. OTHER PROFILE/SHOP SENDS (NOT absorbed — unreachable today)
+E. OTHER PROFILE/SHOP SENDS (NOT absorbed — profile half reachable since
+   round S via PROFILE_73=auto (MyPage opens, buttons fire but stay
+   unregistered/dropped); shop push still unsent)
 ---------------------------------------------------------------
 - C→S 293/68/296 [str]: sub_58D1EB L357905 (MyPage button actions,
   called from sub_59344C L362775 / sub_59521E L364117); re-ids the same

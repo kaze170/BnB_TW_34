@@ -12,7 +12,8 @@ A. ABSORBED THIS ROUND
   line was inserted into notes_c2s_census.txt). Four senders, two shapes:
   [u16 selection, u32 sessionId, str name] (prepare L227619, popup L558625)
   / + u8 kind (chat L190855 =1, exchange L403772 =0). Server action would be
-  an S→C 24 relay (mapped this round, §13.4) — relay open (roster needed).
+  an S→C 24 relay (mapped this round, §13.4) — relay open at round N
+  (CLOSED round R: ROOM_INVITE=relay, see section C).
 - C→S 305 [empty] — sessionClick305, ungated.
   Sender: CStage::sub_4DE3F0 (L197557, census ×1). Order inside the sender:
   config gate dword_8D1AD0+428 → row resolve (a3==0xFFFF ? sub_4DB9D0(0)
@@ -37,7 +38,9 @@ A. ABSORBED THIS ROUND
 
 B. NOT ABSORBED — triggers our server never sends
 --------------------------------------------------
-- Profile family (opens only via S→C 73 present≠0, which we never push):
+- Profile family (opens only via S→C 73 present≠0; never pushed by default —
+  PROFILE_73=auto now ships the 73 body on C→S 66, round S, so the MyPage
+  half becomes reachable; the buttons below stay unregistered/dropped):
   65 (sub_598BB3 L366732, MyPage/UserPage region), 68 ×4 (MyPage buttons
   sub_58D1EB sends 293/68/296 re-id + L182085/L196565/L368766), 293, 291
   (shop), 296 — round L documented.
@@ -149,7 +152,8 @@ B. CHARACTERIZED, NOT ABSORBED (no evidenced TW-flow trigger)
   the in-match game transport, out of TCP scope; only 2 and 8 lack a TCP
   ctor (4/7/9/10/11 are dual-family: same number, different protocol).
 
-C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay stays open)
+C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay CLOSED round R —
+   ROOM_INVITE=relay ships it, see the RESOLVED note below)
 ------------------------------------------------------------------
 - sub_4DC534 (L195975) has NO CALLERS — it is a flag7-gated state setter
   (sub_676ED8(cfg,7) → dword_8D1ACC+36=1), not the roster registrar.

@@ -164,7 +164,8 @@ Configuration (environment variables, see `src/config.ts`):
   tracker never reaches stage 20; reply not evidenced).
 - **census-gap triage + two more absorbs** (round N): diffing
   [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 206 after round Q's ids 2–63 backfill) against the
-  dispatcher found 146 unhandled ids — characterized in
+  dispatcher found 146 unhandled ids at round N (154 against today's
+  206-id census + 52 registered) — characterized in
   [`notes_census_gaps.txt`](../notes_census_gaps.txt). Two fire inside mapped
   flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
   prelude `sub_4DE3F0` sends before every type-1 66 session click) and the
