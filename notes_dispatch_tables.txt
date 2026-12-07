@@ -208,6 +208,7 @@
      L192693 sub_4D9538 conds=[]
 
 ######## CLobbyStage::sub_4EC5C2 @0x4ec5c2
+  7 -> sub_4E75E8
   15 -> sub_4E7D9E
   24 -> sub_4EA384
   28 -> sub_4EC102
@@ -240,6 +241,7 @@
      L209735 sub_438C73 conds=[]
 
 ######## CExchangeStage::sub_5C80FF @0x5c80ff
+  7 -> sub_4D9281
   20 -> sub_4D91B3
   33 -> sub_5C441C
   103 -> VT+364
