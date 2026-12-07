@@ -181,8 +181,10 @@ Configuration (environment variables, see `src/config.ts`):
   `CLoginStage` leaves at 0). The client's success-path ack **C→S 9 `[u32]`**
   is absorbed (`loginState9`, ungated — the S→C 78 handler is its other
   sender). Caveats documented in §7.4: bitmask-bit5 clients silently skip the
-  body (no capture settles bit5), bit1 clients overrun the omitted tail byte
-  to 0.
+  body (bit5 = CNewConfig key5 from the exe-dir `init.xml`, absent key → 0 —
+  that distribution file ships outside `CA.exe`, so no capture settles it; the
+  reference sends the no-prefix default), bit1 clients overrun the omitted
+  tail byte to 0.
 - **invite pair mapped + two absorbs** (round P): **C→S 21 invite request**
   (`inviteRequest21`, gate `[11,12,16,17,18]` — prepare/chat/exchange senders +
   the CNMPopupDlg InviteToRoom/InviteToChat menu; `[u16,u32,str]` with an

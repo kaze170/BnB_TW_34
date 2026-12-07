@@ -1,7 +1,8 @@
 Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
-dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled.
+dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
+(round-N figure; against today's 206-id census + 52 registered it is 154).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -86,6 +87,10 @@ B. NOT ABSORBED — triggers our server never sends
 C. OPEN QUESTIONS
 -----------------
 - Does the real server answer prepareCmd83 (pending flag this+2555)?
+  RESOLVED (client side) round BX: the pending-clear answers are S→C 280
+  `[u8 code]` (code0 → clear, sub_4F8A00 via CPrepareStage::sub_5053AF) and
+  S→C 110 `[u8,u16]` for the ==8 state (sub_4F7693 via case 'n'); what remains
+  open is only whether the TW server sends them after create-room (capture).
 - Command 2994 (case 0xBBA → vt+404) — RESOLVED round BB: sends NOTHING.
   Chain verified in the dump: vt+404 = CChatStage::sub_4C7378 (inherited —
   PyClassInformer L227494: CPrepareStage: CSlotStage, CSessionStage,
@@ -94,9 +99,11 @@ C. OPEN QUESTIONS
   sub_676AC0(dword_8D1AD0, …) store) + sub_457C65 (UI/list, 0 sends) —
   zero CSendPacket / sub_7213F0-80-510 write-helpers anywhere in the
   chain. Never registered by design (no wire effect to absorb).
-  Remaining open below: prepareCmd83's real-server answer + 105/106.
+  Remaining open below: whether the TW server sends the S→C 280/110 answers
+  (client-side pending-clear paths identified round BX) + C→S 105/106.
 - 105/106 semantics (period picker / empty ping) — capture needed.
-- 146-unhandled remainder is dominated by in-match/social traffic; re-run
+- the 154-unhandled remainder (206 census − 52 registered, round-BW
+  recompute) is dominated by in-match/social traffic; re-run
   this diff after any new flow is mapped.
 
 Round Q — census blind spot ids 2–63 + heartbeat absorb

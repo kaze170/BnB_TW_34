@@ -77,8 +77,7 @@
      sub_59407A (if dword_8D89EC)
      sub_47816F (if dword_8D29F8)
      sub_646DB8 (if flag17 & dword_8D8EB0)
-  -- still unresolved: 1
-     L199889 sub_4E1393 conds=[]
+  -- resolved round BX: the 1 site was the def line itself (L199889 — entry marker carrying no id condition; the dispatcher's conditions follow). 0 unresolved
 
 ######## CGameStage::sub_524A9A (50 ids)
   16 -> (no-op return)
@@ -131,8 +130,7 @@
   278 -> sub_523AB4
   369 -> sub_52110A
   371 -> sub_51C680
-  -- still unresolved: 1
-     L258126 sub_524A9A conds=[]
+  -- resolved round BX: the 1 site was the def line itself (L258126 — entry marker carrying no id condition; the dispatcher's conditions follow). 0 unresolved
 
 ######## CSquareStage::sub_5F0B15 (42 ids)
   12 -> sub_5E9BA6
@@ -177,8 +175,7 @@
   378 -> sub_5E8855
   379 -> sub_5E8D56
   380 -> sub_5E88AB
-  -- still unresolved: 1
-     L436963 sub_5F0B15 conds=[]
+  -- resolved round BX: the 1 site was the def line itself (L436963 — entry marker carrying no id condition; the dispatcher's conditions follow). 0 unresolved
 
 ######## sub_5BE9D6 (13 ids)
   294 -> sub_5B735C
@@ -194,8 +191,7 @@
   312 -> sub_5BD11B
   314 -> sub_5AF54A
   316 -> sub_662401
-  -- still unresolved: 1
-     L397050 sub_5BE9D6 conds=[]
+  -- resolved round BX: the 1 site was the def line itself (L397050 — entry marker carrying no id condition; the dispatcher's conditions follow). 0 unresolved
 
 ######## CSessionStage::sub_4D9538 (6 ids)
   7 -> sub_4D9281
@@ -204,8 +200,7 @@
   104 -> VT+372
   135 -> sub_4D921F
   190 -> sub_4D9264
-  -- still unresolved: 1
-     L192693 sub_4D9538 conds=[]
+  -- resolved round BX: the 1 site was the def line itself (L192693 — entry marker carrying no id condition; the dispatcher's conditions follow). 0 unresolved
 
 ######## CLobbyStage::sub_4EC5C2 (26 ids) @line 209302
   7 -> sub_4E75E8
@@ -234,11 +229,10 @@
   299 -> inline (flag30 gate): sub_4E3128
   366 -> sub_4E3305
   373 -> sub_4E789C
-  -- still unresolved: 4
-     L209304 sub_4EC5C2 conds=[]
-     L209523 sub_62A825 conds=[]
-     L209734 sub_62B518 conds=[]
-     L209735 sub_438C73 conds=[]
+  -- resolved round BX: L209304 = def-line entry marker; L209523/L209734/
+     L209735 are internal calls inside case 208 (flag64 store-clear
+     sub_62A825 at L209520-24; flag61 picker reset sub_438C73 at
+     L209722-35). 0 unresolved
 
 ######## CExchangeStage::sub_5C80FF (16 ids) @line 404094
   7 -> sub_4D9281
@@ -257,9 +251,9 @@
   130 -> sub_5C2D9C
   131 -> sub_5C3E04
   132 -> sub_5C4352
-  -- still unresolved: 2
-     L404096 sub_5C80FF conds=[]
-     L404216 sub_4D9538 conds=[]
+  -- resolved round BX: L404096 = def-line entry marker; L404216 = the
+     fall-through tail (unhandled ids continue into
+     CSessionStage::sub_4D9538). 0 unresolved
 
 ======== HANDLER READ SEQUENCES ========
 

@@ -121,3 +121,30 @@ G. CONFIDENCE
   session/user list (sub_662547/66255D read its records for C→S 389),
   so id/name is the supported reading.
 - Untested: against the real client (no CA.exe run here).
+
+H. CONFIG READERS behind config(4)/config(7) — round BX
+--------------------------------------------------------
+- Two reader families over the CNewConfig singleton (dword_921760,
+  loaded from the exe-dir init.xml; absent file/key -> 0):
+  * bitmask tests: sub_655057(N) = (N & *config+0) != 0 (feature mask;
+    sub_655106(N) = !sub_655057(N)). sub_655101(N) has NO body printed
+    in the dump, but every observed key {1,2,4,5,8,9,12,16,17,64,74,
+    76,80,82} decomposes into {1,2,4,8,16,64} -> a truthy test
+    consistent with a SECOND bitmask field (UI mask); ~200 call sites.
+  * map lookups: sub_6550AD(N) -> sub_654FE8 (int value, absent -> 0).
+- config(4) here = sub_655101(4): routes which profile field feeds
+  control+3960 (a11 id/name when ON — line 47; a17 nickname when OFF —
+  line 50) and selects the auto C->S 292 payload (a11). Other
+  sub_655101(4) sites: ResultInfoBar sizes (L68050), dword_8D1790+376
+  vs 1 (L73395), form fields (L55975), click regions (L169173), the
+  bit68 stream chain (L488151).
+- config(7) = sub_6550AD(7) (map): single site L349782 — gates the
+  CShopSlotWnd special-item registration "Special04" (0x13BF, order 5)
+  among Special00..07; Special05/06 register unconditionally.
+- config(20)/config(30) = sub_6550AD map values (tooltip text and the
+  a149/a150 parse gates — lines 51/52/62).
+- Knob feasibility: NONE — these are the CLIENT's init.xml settings
+  read locally for display routing; the server's id73 payload is
+  unchanged either way, so no server knob is warranted (the 29-row
+  table stays as-is). Evidence = binary only; the distribution's
+  init.xml is external (same blockage class as bit5, PROTOCOL 7.4).
