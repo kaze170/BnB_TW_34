@@ -89,10 +89,11 @@ B. NOT ABSORBED — triggers our server never sends
   109 ×5 (CGOGameBomb/CGOGameBomber GO sync + sub_51A58A/sub_44BDB6/
   sub_452B96 [u16,u8,u8,u16(300),…]), 113-159 bulk (13/21-site families =
   in-game object/animation traffic), 258-387 chat/social/inventory bulk.
-- Unclear, single-site, not reached by mapped flows: 105 [str,u16,u8,str]
-  (sub_488713 L127223 — "ChoosePeriod" dialog, period picker), 106 [empty]
-  (sub_4BB968 L166569, callers unmapped), 65, 71, 74, 81, 100-C→S already
-  handled, 102 has no build site (S→C-only id).
+- Unclear, single-site, not reached by mapped flows: 65, 71, 74, 81,
+  100-C→S already handled, 102 has no build site (S→C-only id).
+  (105/106 resolved round BX — section C: 105 = CUserRestrictDlg confirm
+  [str,u16 period,u8,str,(u8)] at sub_488713 L127223; 106 = sub_4BB968
+  L166569, dead code with zero callers/address refs.)
 
 C. OPEN QUESTIONS
 -----------------
@@ -109,8 +110,9 @@ C. OPEN QUESTIONS
   sub_676AC0(dword_8D1AD0, …) store) + sub_457C65 (UI/list, 0 sends) —
   zero CSendPacket / sub_7213F0-80-510 write-helpers anywhere in the
   chain. Never registered by design (no wire effect to absorb).
-  Remaining open below: whether the TW server sends the S→C 280/110 answers
-  (client-side pending-clear paths identified round BX) + C→S 105/106.
+  Remaining open below: whether the TW server sends the S→C 280/110
+  answers after create-room (client-side pending-clear paths identified
+  round BX; the C→S 105/106 client side is resolved in the next bullet).
 - 105/106 semantics — resolved from binary round BX (no capture needed
   for the client side):
   * 105 = CUserRestrictDlg confirm: builder sub_488713 (L127223) =

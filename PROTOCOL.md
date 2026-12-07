@@ -381,7 +381,7 @@ Then the client **replies C→S 9 `[u32]`** = `sub_65CC09(dword_8D275C)` (opaque
 ## 8. Dispatch (S→C) & C→S references
 
 - Recv pipeline: `sub_65719D` (factory) → `sub_630C3B` → `dword_8D189C` VT+160 → `CMainWnd::sub_6341F4` — order: general table `dword_9222A8[65536]` → game table `dword_8D8EC8[73]` → stage virtual (`CStage::sub_4E1393` at **VT+184** — the code's true vptr offset; label `0x8089C0`+204 is the same slot; full chain in §12.2). Registered examples: 73→`sub_4DB0BC`, 186→`sub_542762`.
-- **Full id→handler tables: `notes_dispatch_tables.txt`** (CStage / CGameStage / CSquareStage / CSessionStage / CLobbyStage / CExchangeStage / manual entries / broadcast listeners; known unresolved entries are listed inline).
+- **Full id→handler tables: `notes_dispatch_tables.txt`** (CStage / CGameStage / CSquareStage / CSessionStage / CLobbyStage / CExchangeStage / manual entries / broadcast listeners; resolutions annotated inline — 0 unresolved since round BX).
 - **C→S field sequences: `notes_cs_sequences.txt`** (e.g. `0: u32 SEND`, `2: u8 u32 buf strX str`, `31: u8 strX`, `50: buf`, `196: u16 buf str str u16 u8 str`).
 - Send pipeline: `sub_6612CC` → `sub_724FD0` → `sub_5FB22D` → `sub_7252F0` (200 ms rate-limit `sub_661042`; errors 1/14 → NetworkError).
 - Handler reads start at payload offset 2 (dispatcher consumes the ID).
@@ -450,7 +450,7 @@ The client's own three-table **receive** pipeline (general `dword_9222A8` → ga
 | C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
 | Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
 | d1 (CRC32) frames | unused on TCP | documented for completeness only |
-| Capture-needed micro-ids | **open → notes** (2994 resolved round BB) | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404) — **resolved round BB: local-only, sends nothing** (chain: vt+404 = inherited `CChatStage::sub_4C7378` under `CPrepareStage: …→CChatStage→…` → `sub_4C627A` local flags + `vt+288` = `CStage::sub_4DB40D` local-cursor store `sub_676AC0(dword_8D1AD0)` + `sub_457C65` UI — zero `CSendPacket`/write-helpers in the whole chain; never registered by design). Still open: 105/106 (ChoosePeriod picker / empty ping), 392/394 (square sends), 65/70/74/81 (profile/social/shop single-sites) — all characterized in `notes_census_gaps.txt` (sections B/C) but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
+| Capture-needed micro-ids | **open → notes** (2994 resolved round BB) | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404) — **resolved round BB: local-only, sends nothing** (chain: vt+404 = inherited `CChatStage::sub_4C7378` under `CPrepareStage: …→CChatStage→…` → `sub_4C627A` local flags + `vt+288` = `CStage::sub_4DB40D` local-cursor store `sub_676AC0(dword_8D1AD0)` + `sub_457C65` UI — zero `CSendPacket`/write-helpers in the whole chain; never registered by design). **Resolved round BX** (client-side triggers pinned): 105/106 (105 = `CUserRestrictDlg` confirm [str,u16 period,u8,str,(u8)]; 106 = dead code, zero callers/refs) and 392/394 (square play-map action / UI-selection announces — `notes_census_gaps.txt` B/C). Still open: 65/70/74/81 (profile/social/shop single-sites) — characterized in `notes_census_gaps.txt` but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
 ---
 
 ## 12. Post-login game flow (traced in `CA.exe.c`)
@@ -622,7 +622,7 @@ u32 a10; u32 a127; u8 a128; str a129; u32 a135; str a136; str a142;
 - `target ==` the querying connection's minted `playerName` → `present=1, a7=1` (MyPage — arms the `dword_8D89E8` listener, §13.13) + `a8` = the connection's session slot (peers insertion order; **TW solo evidence = 0** — the multi-player slot population of `dword_8D1810` is unaudited);
 - `target ==` any connected `playerName` → `present=1, a7=0` (UserPage → auto `C→S 292`, absorbed) with **no `a8` byte** (parse-gated on `a7==1`);
 - unknown target → `present=0` = the client's evidenced **NotRegisteredId box** (the real miss semantics);
-- every other numeric field `0`, every other `str` `""`, `a122=0` (no stats block), and the `config(4)/config(8)/config(30)` blocks are omitted — byte-exact under the client's default absent-key config (a config-on client desyncs the tail; no capture settles the TW defaults);
+- every other numeric field `0`, every other `str` `""`, `a122=0` (no stats block), and the `config(4)/config(8)/config(30)` blocks are omitted — byte-exact under the client's default absent-key config (a config-on client desyncs the tail; the TW defaults live in the distribution's exe-dir `init.xml` — absent key → 0, same blockage class as bit5 §7.4, round BX);
 - ungated (like 66 itself): the game table dispatches 73 for **any** stage (§12.2), so the answer may land wherever the click happened.
 
 `PROFILE_73=none` keeps the round-I absorb (parse + log only).
@@ -1120,7 +1120,7 @@ does.
 
 - **79** → `sub_4DB449` (L194776): gated apply (below). The dispatcher has no gate of its own — the test lives inside the handler.
 - **10** → `sub_65D2A1(dword_8D606C)` + `sub_661200(dword_8D2760)` (L200016): **ungated** — the same parse body as 79's success path plus the channel-UI notify, callable at any stage.
-- Companion **S→C 12** → `sub_65D0EF` (L537758): `[u16 count, count×u8 status]` where `count` must equal the cache's slot count (`sub_438F32(this+2)`) and each byte goes to `sub_65CFDB(slot, i, v)` — a per-entry status fill that presupposes an existing table; not pushed (no captured content).
+- Companion **S→C 12** → `sub_65D0EF` (L537758): `[u16 count, count×u8 status]` where `count` must equal the cache's slot count (`sub_438F32(this+2)`) and each byte goes to `sub_65CFDB(slot, i, v)` — a per-entry status fill that presupposes an existing table; not pushed (no captured content). Full round-BX semantics (CGameStage path resizes `dword_8D606C+8`, opens `CSelectServerDlg`, replies bare C→S 368 or C→S 5): §8 row **12**.
 
 **The two 79 gates** (`sub_4DB449`, both silent — mismatch = no parse, no log, no reply):
 

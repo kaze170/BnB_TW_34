@@ -353,7 +353,10 @@ Configuration (environment variables, see `src/config.ts`):
 - **Room feature gaps**: the **87** full-update variant (no distinct evidenced
   trigger — 85 covers full updates), the remaining **88** mask bits (name /
   password / locked — no evidenced server trigger in the mapped flows; only member
-  count `0x004` fires),
+  count `0x004` fires; round BX re-check: the client's game-wire room-op set is
+  exactly {75,76,77,78,67,21,71} — no rename/password-edit C→S exists, and
+  `CNMCRChangeRoomInfoFunc` opcode 45060 is chat-module wire, not the game
+  server's),
   the **S→C 100** stage push now ships behind `SQUARE_ENTRY` (round Y, §13.16 —
   S→C 78 ships behind `LOBBY_STATE=id78`, round T, and S→C 79/10 behind
   `CHANNEL_TABLE`, round W); the square *player list* ships behind the

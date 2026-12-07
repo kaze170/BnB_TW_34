@@ -68,4 +68,8 @@ E. OPEN
   game-type field (create75's "modes" = per-record state run with the
   12-substitution, NOT this enum) → a real filter needs a capture.
 - What the real server answers square's 391 (pending flag ⇒ some reply).
-- CPlayGameDlg/other square ids nearby (392 ×1, 394 ×2 in census) unmapped.
+- CPlayGameDlg/other square ids nearby — RESOLVED round BX: 392
+  (square play-map object action [u16 objectId, u8], CSquarePlayMap
+  tick) and 394 (selection announce [u16]: cmd 6012 → 0xFFFF clear,
+  tournament-table cmds → row index) — triggers pinned in
+  notes_census_gaps.txt section B. The 391 server reply stays open.
