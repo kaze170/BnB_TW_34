@@ -4577,6 +4577,37 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("shop upload 37 parses session rows at lobby;321 strict-empty; gate drops at login", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // negative: stage 1 is outside [10,11,12,16]
+      client.sendPacket(37, (w) => w.u8(0).u8(0).u8(1).u32(9));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("C→S 37 ignored: client stage 1, expected 10/11/12/16"))).toBe(true);
+      expect(lines.some((l) => l.includes("shopSession37"))).toBe(false);
+      await toLobby(client);
+      client.sendPacket(37, (w) =>
+        w.u8(2).u8(2).str("Alice").u32(111).str("Bob").u32(222).u8(7).u32(333),
+      );
+      client.sendPacket(321, () => {});
+      await Bun.sleep(80);
+      expect(
+        lines.some((l) =>
+          l.includes("shopSession37: state=2 count=2 rows=[Alice=111, Bob=222] b=7 c=333"),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 321 shopFlag321: (empty)"))).toBe(true);
+      // malformed tail warns
+      client.sendPacket(37, (w) => w.u8(0).u8(0).u8(1).u8(9));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("shopSession37: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

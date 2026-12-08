@@ -1211,6 +1211,27 @@ export function registerLobbyHandlers(
     const b = r.str();
     return `s1="${a}" s2="${b}"`;
   }, true, "chatPair20");
+
+  // 37 = shop session-list upload `[u8 state, u8 n, n×(str, u32), u8 b,
+  // u32 c]` — single site sub_577B7D L340061 (CShopConnectionMan): state =
+  // shop-object this+8, names/ids pulled from the lobby session list
+  // (sub_662288/sub_662268), b = this+28, trailing u32 = dword_8D2A24+8.
+  // Trigger = S→C 261 shop-connect ok (§13.7 row; routed in stages
+  // 10/11/12/16 via sub_4DBF05 wrappers sub_5DEC5A/sub_4E2BDF/
+  // sub_4F898F/L191897) — we never push 261, so it never fires; no wire
+  // pending is armed (shop state is local). Companion 321 below.
+  registerAbsorb(dispatcher, 37, [10, 11, 12, 16], (r) => {
+    const state = r.u8();
+    const n = r.u8();
+    const rows: string[] = [];
+    for (let i = 0; i < n; i++) rows.push(`${r.str()}=${r.u32()}`);
+    const b = r.u8();
+    const c = r.u32();
+    return `state=${state} count=${n} rows=[${rows.join(", ")}] b=${b} c=${c}`;
+  }, true, "shopSession37");
+  // 321 = bare companion sent right after 37 when shop state this+8 == 2
+  // (L340085-92, no payload writes). Same trigger/gate as 37.
+  registerAbsorb(dispatcher, 321, [10, 11, 12, 16], () => "(empty)", true, "shopFlag321");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
