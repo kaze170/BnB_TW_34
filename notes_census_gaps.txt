@@ -166,6 +166,20 @@ C. OPEN QUESTIONS
   E/F dominate: in-match, social, square/shop/market traffic our flows
   never trigger. Re-run this diff after any new flow is mapped.
 
+Round BZ-cont — unreachable-today shapes (verified, documented only):
+  20 `[str,str,str]` (sub_4CF61D L184627, class unknown) — no mapped caller;
+  37 `[u8,u8,str,u32,u8,u32]` (CShopConnectionMan L340061) — shop layer,
+    no shop-enter directive mapped;
+  81 `[u16,u32]` ×2 (CShopStageNew L350898 + CUserMarketStage L422698) —
+    shop/market stages, unreachable without a stage-enter push;
+  291 `[u32×5]` (L352438) — shop region;
+  74 `[u8,u8]` (CLadderInfo L560413, 4 callers) — ladder UI never pushed;
+  70 `[u8,str]` ×3 + 72 `[u8,u8,u8,count×str]` — need S→C chat/instance
+    pushes we do not send (70 re-verified round BZ-cont, see above);
+  E/F bulk (105-159 game-range CGameMsgCache/position, 273/298/312 shop,
+  369/370/372 CSquareMsgCache) — senders exist only behind in-match/
+  shop/square-content flows our server never builds.
+
 Round BZ-cont — absorbed (16): 43/44 quest `[u8,u32,u32]` [11]; 65 MyPage
 form `[u8,str,str,u8,str,u8,str,str,u8]`, 68 `[str]`, 293 `[str]`,
 295 `[u8,str]`, 296 `[str]` all [11]; login-stage dialogs 29 `[str,str,str]`,
