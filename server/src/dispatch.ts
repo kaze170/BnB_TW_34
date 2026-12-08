@@ -1400,12 +1400,29 @@ export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
     const v = r.u16();
     return r.remaining > 0 ? `v=${v} extra=${r.u32()}` : `v=${v}`;
   });
-  // 87/90: one packed byte (a3 & 0xF | 16 * a2 — high/low nibble)
+  // CSlotStage row-action trio (round BY characterization): rows are
+  // control-ids 3400+ over CChattingStage's 3528-byte record list
+  // (this+2551, count this+2549); every sender latches this+2550 (state
+  // 6/5/2 for 87/88/90, reset by the matching mgr condition) and each
+  // row action runs only while the latch is 0.
+  // 87 = [u8 (row<<4)|action], action = ((stateHi&0x1F)+10)%9 ∈ 0..8
+  // (sub_4D9FBE L193339 via sub_4DA318 L193536; latch → 6, reset when
+  // sub_62BEE3(mgr,row)≠0; post-send row map sub_62BECD + sub_62BB8D).
   registerAbsorb(dispatcher, 87, [12, 16, 18], (r) => {
     const v = r.u8();
     return `v=${v} (hi=${v >> 4} lo=${v & 15})`;
   });
+  // 88 = [u8 row, u8 value] (sub_4DA048 L193365 — three callers: row
+  // record L188497, shared virtual CSlotStage::sub_4DA282 L193482,
+  // selected-row L193641; latch → 5; post-send local store
+  // sub_676B16(dword_8D1AD0, a, b)).
   registerAbsorb(dispatcher, 88, [12, 16, 18], (r) => `a=${r.u8()} b=${r.u8()}`);
+  // 90 = [u8 (row<<4)|flag] (sub_4DA0C5 L193389 — name-less row click
+  // via sub_4D79CE L191242, requires sub_62C6C5(mgr)≠0, latch → 2; and
+  // CNormalLobbyStrategy's twin sub_4F975D L219979, latch this+2555 → 2,
+  // caller L228098; name-present rows open a dialog instead). Pairing
+  // with S→C 87/88/90 is plausible (same ids both directions) but the
+  // reply rule is capture-blocked — the absorb stays parse-only.
   registerAbsorb(dispatcher, 90, [12, 16, 18], (r) => {
     const v = r.u8();
     return `v=${v} (hi=${v >> 4} lo=${v & 15})`;
