@@ -4657,6 +4657,45 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("F/E single-sites 105/364/291/392/394 parse (all ungated; 105 lenient tail)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // 105 without the optional config-gated u8
+      client.sendPacket(105, (w) => w.str("spam").u16(1024).u8(1).str("target"));
+      // 105 with it
+      client.sendPacket(105, (w) => w.str("spam").u16(1022).u8(2).str("target").u8(1));
+      client.sendPacket(364, (w) => w.str("/kickoff").str("reason"));
+      client.sendPacket(291, (w) => w.u32(7).u32(1).u32(10).u32(20).u32(30));
+      client.sendPacket(392, (w) => w.u16(55).u8(2));
+      client.sendPacket(394, (w) => w.u16(0xffff));
+      await Bun.sleep(120);
+      expect(
+        lines.some((l) =>
+          l.includes('restrictConfirm105: str="spam" period=1024 u8=1 target="target"'),
+        ),
+      ).toBe(true);
+      expect(
+        lines.some((l) =>
+          l.includes('restrictConfirm105: str="spam" period=1022 u8=2 target="target" extra=1'),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes('slashCmd364: cmd="/kickoff" arg="reason"'))).toBe(true);
+      expect(
+        lines.some((l) => l.includes("fxSync291: u32a=7 count=1 rows=[10, 20, 30]")),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("playMap392: objectId=55 mode=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiSelect394: u16=65535"))).toBe(true);
+      // strict-tail malformed for the strict ones
+      client.sendPacket(364, (w) => w.str("/x").str("y").u8(1));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("slashCmd364: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

@@ -1285,6 +1285,57 @@ export function registerLobbyHandlers(
     const a = r.u16(), b = r.u32();
     return `u16=${a} u32=${b}`;
   }, true, "shopStage81");
+
+  // 105 = CUserRestrictDlg confirm `[str, u16 period, u8, str, (u8 iff
+  // init.xml config map key32)]` — builder sub_488713 L127223 (round-BX
+  // pinned); the optional trailing u8 is config-gated client-side, so the
+  // absorb reads it LENIENTLY (only if bytes remain). Follow-up 364 below
+  // fires when period != 1021. Dialog opens only on a server push we
+  // never send → ungated, no pending.
+  registerAbsorb(dispatcher, 105, undefined, (r) => {
+    const reason = r.str();
+    const period = r.u16();
+    const code = r.u8();
+    const target = r.str();
+    const extra = r.remaining > 0 ? r.u8() : undefined;
+    return `str="${reason}" period=${period} u8=${code} target="${target}"${extra !== undefined ? ` extra=${extra}` : ""}`;
+  }, false, "restrictConfirm105");
+  // 364 = slash-command packet `[str, str]` — three sites, all
+  // AD0(str)+AD0(str): L127239 ("/kickoff" + reason, the 105 follow-up),
+  // L187440 (chat region, Src+Str), L352466 ("/sc" + "UpdateFxItem",
+  // after the 291 shop sync). Mixed dialog/chat/shop stages → ungated.
+  registerAbsorb(dispatcher, 364, undefined, (r) => {
+    const a = r.str(), b = r.str();
+    return `cmd="${a}" arg="${b}"`;
+  }, true, "slashCmd364");
+  // 291 = fx-item sync `[u32, u32 count, count×(u32,u32,u32)]` — single
+  // site sub_585EFA L352438 (dword_8D2A20 fx table; census [u32×5] =
+  // count=1 rendering), sent via sub_62F011 then followed by 364
+  // ("/sc","UpdateFxItem"). Shop-region, never entered → ungated.
+  registerAbsorb(dispatcher, 291, undefined, (r) => {
+    const a = r.u32(), n = r.u32();
+    const rows: number[] = [];
+    for (let i = 0; i < n; i++) rows.push(r.u32(), r.u32(), r.u32());
+    return `u32a=${a} count=${n} rows=[${rows.join(", ")}]`;
+  }, true, "fxSync291");
+  // 392 = square play-map object announce `[u16 objectId, u8 mode]` —
+  // single site sub_5FA01B L445721 (CSquarePlayMap::sub_5FAB8C tick,
+  // round-BX pinned), routed through the connection's +14 dispatcher
+  // (alternate transport — never our TCP stream) → ungated, never fires.
+  registerAbsorb(dispatcher, 392, undefined, (r) => {
+    const id = r.u16(), mode = r.u8();
+    return `objectId=${id} mode=${mode}`;
+  }, true, "playMap392");
+  // 394 = UI-selection announce `[u16]` — two builders: sub_473B9D
+  // L110250 (sends 0xFFFF clear; CGlobalButtonDlg command 6012, config
+  // map key52) and sub_482D39 L122677 (selected row; tournament-table
+  // commands 0x443-0x449). Global/tournament dialogs → ungated.
+  registerAbsorb(dispatcher, 394, undefined, (r) => {
+    const v = r.u16();
+    return `u16=${v}`;
+  }, true, "uiSelect394");
+  // (106 = builder sub_4BB968 L166564 is bare with ZERO callers/refs —
+  // dead code; the client can never build it → stays unregistered.)
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
