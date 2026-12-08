@@ -2,8 +2,8 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 226-id census + 84 registered it is
-142 — round BY added the9 square-family absorbs 366/373/374/375/376/
+(round-N figure; against today's 226-id census + 85 registered it is
+141 — round BY added the9 square-family absorbs 366/373/374/375/376/
 378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
 the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
 CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
@@ -14,7 +14,8 @@ chat/permission (PROTOCOL.md §13.18), + instance-name 22 [u8,str]
 (stages 12/13/16/18/20), chat-pair 20 [str,str] (stage16), shop upload
 37 + shopFlag 321 (stages 10/11/12/16), and chat C-group 70 [u8,str]
 (gated [11,12,16,17,18]) + 72 [u8,u8,u8,count×str] + 74 [u8,u8] (both
-ungated) → 84 registered / 142 unhandled).
+ungated) + shop-stage 81 [u16,u32] (ungated) → 85 registered /
+141 unhandled).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -152,19 +153,20 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 142-unhandled remainder (226 census − 84 registered, round BZ-cont
+- the 141-unhandled remainder (226 census − 85 registered, round BZ-cont
   recompute; extraction = registerAbsorb(dispatcher, id) + dispatcher.register
   (multiline) + logOnly(id), re-derived round BX = 52 unique, +9 square
   round BY = 61, +16 quest/profile/dialog/chat round BZ-cont = 77,
   + instance-name 22 + chat-pair 20 + shop 37/321 + C-group 70/72/74
-  = 84) breaks
+  + shop-stage 81 = 85) breaks
   down by id range as:
     A. login/handshake 0-13 ......... 6  (0, 3, 4, 5, 6, 10)
     B. early misc 14-45 ............ 0  (closed round BZ-cont: 20/22/37
                                         all absorbed)
     C. social/profile/shop 46-74 .... 0  (closed round BZ-cont: 70/72/74
                                         all absorbed)
-    D. room/prepare/slot 75-104 ..... 1  (81 — the rest are registered)
+    D. room/prepare/slot 75-104 ..... 0  (closed round BZ-cont: 81
+                                        absorbed; the rest registered)
     E. mid 105-200 .................. 51  (105-118, 120-124, 126-151,
                                         154-159 — in-match CGameMsgCache/
                                         position traffic our flows never
@@ -243,7 +245,7 @@ L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
 Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
 (16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
-(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74) → 84 registered; the other15 re-id
+(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81) → 85 registered; the other15 re-id
 ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
 273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
 no flow of ours builds their content.

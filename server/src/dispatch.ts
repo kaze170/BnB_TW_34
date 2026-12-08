@@ -1270,6 +1270,21 @@ export function registerLobbyHandlers(
     const a = r.u8(), b = r.u8();
     return `u8a=${a} u8b=${b}`;
   }, true, "typeState74");
+
+  // 81 = shop/market-stage state announce `[u16, u32]` — twin sites
+  // sub_584602 L350898 (CShopStageNew dispatch) + sub_5DEEF0 L422698
+  // (CUserMarketStage dispatch), both id==100 handlers INSIDE those
+  // stages' own tables (L356836/L424493): read the incoming u16 stage
+  // code, guard sub_4DAC0B, then build from dword_8D1814 state
+  // (sub_62C147 u16 + sub_62A76A u32) and transition sub_62F96A(...,v1).
+  // The CStage fall-through's own id100 handler (sub_4DBE0A, §13.16) is
+  // the one our SQUARE_ENTRY=id100 push reaches — the shop/market
+  // handlers only run inside stages we never enter → unreachable today,
+  // no pending written → ungated.
+  registerAbsorb(dispatcher, 81, undefined, (r) => {
+    const a = r.u16(), b = r.u32();
+    return `u16=${a} u32=${b}`;
+  }, true, "shopStage81");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

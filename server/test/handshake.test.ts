@@ -4641,6 +4641,22 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("shop-stage 81 parses [u16,u32] (ungated) with strict tail", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(81, (w) => w.u16(7).u32(0xabcdef01));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("shopStage81: u16=7 u32=2882400001"))).toBe(true);
+      client.sendPacket(81, (w) => w.u16(1).u32(2).u8(3));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("shopStage81: malformed (trailing 1 byte(s)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

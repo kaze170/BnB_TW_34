@@ -411,7 +411,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 218 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated; round BZ-cont adds 16 quest/profile/dialog/chat absorbs → 50 of 77 gated, 27 ungated, + instance-name 22, chat-pair 20, shop upload 37 + shopFlag 321 → 54 of 81 gated, 27 ungated; + chat C-group 70 (gated) / 72 / 74 (ungated) → 55 of 84 gated, 29 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 219 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated; round BZ-cont adds 16 quest/profile/dialog/chat absorbs → 50 of 77 gated, 27 ungated, + instance-name 22, chat-pair 20, shop upload 37 + shopFlag 321 → 54 of 81 gated, 27 ungated; + chat C-group 70 (gated) / 72 / 74 (ungated) → 55 of 84 gated, 29 ungated; + shop-stage 81 (ungated) → 55 of 85 gated, 30 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
 
 | scope | ids | evidence |
 |---|---|---|
@@ -430,7 +430,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 | `[20]` | 366, 367, 373, 374, 375, 376, 378, 379, 380, 382 | square family (round BY) — every sender is a CSquareStage method (0x5E8..0x5EF), so the whole set is stage-20 only; 367 = player-list ack (§13.17), 366 = square-ready, 373–382 = object/enter/prompt traffic (§13.16) |
 | `[12, 13, 16, 18, 20]` | 22 | instance/notice name `[u8, str]` — nine guarded sender sites across prepare/game/chat/practice/square + the in-game `-` chat command (§13.18) |
 | `[10, 11, 12, 16]` | 37, 321 | shop session-list upload + bare companion — triggered only by the S→C 261 shop-connect ok we never push (§13.18) |
-| *(ungated)* | 7, 8, 9, 11, 12, 13, 16, 39, 47, 72, 74, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 368, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
+| *(ungated)* | 7, 8, 9, 11, 12, 13, 16, 39, 47, 72, 74, 81, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 368, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
 
 The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 
@@ -453,7 +453,7 @@ The client's own three-table **receive** pipeline (general `dword_9222A8` → ga
 | C→S 75 create variants | **resolved → §13.10** | senders are per-strategy (Exchange `sub_4F0D01` / Ladder `sub_4F165D` / Mission `sub_4F22C1` / Normal `sub_4F3409` / Tournament `sub_4F3F60`); `ROOM_CREATE` parses the Normal shape |
 | Slot vector sizing (id85 target) | **resolved → §13.10** | resized during enter to **560** (1049 in ladder mode); slots 0..559 initialized `roomNo=i, valid=0` — id85 pushes in range pass the bounds check |
 | d1 (CRC32) frames | unused on TCP | documented for completeness only |
-| Capture-needed micro-ids | **open → notes** (2994 resolved round BB) | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404) — **resolved round BB: local-only, sends nothing** (chain: vt+404 = inherited `CChatStage::sub_4C7378` under `CPrepareStage: …→CChatStage→…` → `sub_4C627A` local flags + `vt+288` = `CStage::sub_4DB40D` local-cursor store `sub_676AC0(dword_8D1AD0)` + `sub_457C65` UI — zero `CSendPacket`/write-helpers in the whole chain; never registered by design). **Resolved round BX** (client-side triggers pinned): 105/106 (105 = `CUserRestrictDlg` confirm [str,u16 period,u8,str,(u8)]; 106 = dead code, zero callers/refs) and 392/394 (square play-map action / UI-selection announces — `notes_census_gaps.txt` B/C). Still open: 65/70/74/81 (profile/social/shop single-sites) — characterized in `notes_census_gaps.txt` but with **no TW-flow trigger evidenced**, hence unregistered in the dispatcher; re-check after any new capture |
+| Capture-needed micro-ids | **open → notes** (2994 resolved round BB) | C→S 2994 (prepare sibling, `case 0xBBA` → vt+404) — **resolved round BB: local-only, sends nothing** (chain: vt+404 = inherited `CChatStage::sub_4C7378` under `CPrepareStage: …→CChatStage→…` → `sub_4C627A` local flags + `vt+288` = `CStage::sub_4DB40D` local-cursor store `sub_676AC0(dword_8D1AD0)` + `sub_457C65` UI — zero `CSendPacket`/write-helpers in the whole chain; never registered by design). **Resolved round BX** (client-side triggers pinned): 105/106 (105 = `CUserRestrictDlg` confirm [str,u16 period,u8,str,(u8)]; 106 = dead code, zero callers/refs) and 392/394 (square play-map action / UI-selection announces — `notes_census_gaps.txt` B/C). **Closed round BZ-cont**: 65 (round L), 70/74 (chat C-group absorb, §13.18) and 81 (shop-stage absorb, §13.18) are all registered now; no profile/social/shop single-sites remain open — re-check after any new capture |
 ---
 
 ## 12. Post-login game flow (traced in `CA.exe.c`)
@@ -1260,7 +1260,7 @@ All unnamed fields push 0; the id-bearing u32s (row `u32`, +80, +260) carry the 
 ### 13.18 Round BZ-cont — quest / profile / login-dialog / chat-config absorbs
 
 The census re-id sweep (round BY-cont, `notes_census_gaps.txt`) plus the
-shape walk surfaced 23 C→S ids whose builders are reachable in flows our
+shape walk surfaced 24 C→S ids whose builders are reachable in flows our
 server already stages. All ship as parse+log absorbs (no pending-flag side
 effects — the builders only write local optimistic state):
 
@@ -1288,12 +1288,13 @@ effects — the builders only write local optimistic state):
 | 70 | `[u8 kind, str]` | chat notice — three sites (kind 0 L185127 inside `sub_4D025E`, routed from `CChatStage::sub_4D27EA`'s id chain at L187058 = an S→C push response; kind 2 L186326 and kind 1 L186416 inside the chat-family virtual `sub_4D185E` — its wire id sits in an unmapped VT slot). Both triggers are pushes we never send; no pending written; `[11,12,16,17,18]` (the CChatStage dispatch chain) |
 | 72 | `[u8, u8, u8, count×str]` | chat-instance report — single site `sub_4C2765` L173288; sends through the connection's +13/+14 channel-socket dispatchers (never our main socket), then re-ids the buffer to 16 via `sub_5FDBDA` → `sub_721200` which **resets the payload cursor** (`*(this+6)=0`) — the rewind is why the 16 absorb's `[u8 count, count×str]` shape is correct; ungated |
 | 74 | `[u8, u8]` | type/record state report — global helper `sub_67698A` L560413 (dword_91D134 game-type table), four callers across shop/profile/misc regions (L355867/L362967/L471361/L476653); ungated |
+| 81 | `[u16, u32]` | shop/market-stage state announce — twin sites `sub_584602` L350898 (CShopStageNew) + `sub_5DEEF0` L422698 (CUserMarketStage), both **id==100 handlers inside those stages' own tables** (L356836/L424493): read the incoming u16 stage code, guard `sub_4DAC0B`, build from `dword_8D1814` state, transition `sub_62F96A(...,v1)`. The CStage fall-through's id100 handler (`sub_4DBE0A`, §13.16) is the one our SQUARE_ENTRY push reaches; the shop/market handlers run only inside stages we never enter; ungated |
 
 Tests: `round BZ-cont: quest/profile/dialog/chat absorbs` in
-`server/test/handshake.test.ts` (9 tests — parse at the gated stages, the
-login-stage negative, strict-tail malformed cases, the stage-12
+`server/test/handshake.test.ts` (10 tests — parse at the gated stages,
+the login-stage negative, strict-tail malformed cases, the stage-12
 instance-name 22 pair, the stage-16 chat-pair 20 pair, the shop-upload
-37/321 pair, and the chat C-group 70/72/74 trio).
+37/321 pair, the chat C-group 70/72/74 trio, and shop-stage 81).
 
 ### 13.19 Round BZ-cont — C→S 5 server-switch pending (`this+5251`) answered by S→C 7
 
