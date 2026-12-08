@@ -65,8 +65,8 @@ B. NOT ABSORBED — triggers our server never sends
   dword_8D1934 instance manager) — chat-instance family.
   74 [u8,u8] (sub_67698A L560413; 4 callers L355867/L362967/L471361/
   L476653) — type/record state report on the dword_91D134 table.
-  81 ×2 (L350898 shop-region, L422698), 64-family extras, 300-313 social,
-  338-367 misc — not in mapped flows.
+  81 ×2 (L350898 shop-region, L422698), 64-family extras, 300-303/306-313
+  social (304/305 absorbed), 338-367 misc — not in mapped flows.
 - Lobby-state replies: RESOLVED round T for the 78 family — S→C78 mapped
   (§13.14: [u32 count, count×(u32,str)], sub_649EB8 clear+fill), knob
   LOBBY_STATE=id78 pushes it on lobby entry, and 82/365 are absorbed
