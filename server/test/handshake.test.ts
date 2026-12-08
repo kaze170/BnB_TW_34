@@ -4397,6 +4397,127 @@ describe("round BY: square join broadcast (SQUARE_JOIN, §13.17)", () => {
   });
 });
 
+describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  /** C→S 389 lobbyEnter moves the connection from login (1) to lobby (11). */
+  async function toLobby(client: ClientSim): Promise<void> {
+    client.sendPacket(389, (w) => w.u32(0));
+    await Bun.sleep(80);
+  }
+
+  test("quest 43/44 parse [u8,u32,u32] at lobby stage 11; gate drops them at login", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // negative: still at login stage 1 → stage warn, no absorb line
+      client.sendPacket(43, (w) => w.u8(1).u32(7).u32(9));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("C→S 43 ignored: client stage 1, expected 11"))).toBe(true);
+      expect(lines.some((l) => l.includes("questAction43"))).toBe(false);
+      await toLobby(client);
+      client.sendPacket(43, (w) => w.u8(1).u32(7).u32(9));
+      client.sendPacket(44, (w) => w.u8(2).u32(0x11223344).u32(3));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 43 questAction43: u8=1 u32a=7 u32b=9"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 44 questAction44: u8=2 u32a=287454020 u32b=3"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("profile family 65/68/293/295/296 parse their exact shapes at stage 11", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      await toLobby(client);
+      client.sendPacket(65, (w) =>
+        w.u8(1).str("n").str("g").u8(2).str("m").u8(3).str("e").str("p").u8(4),
+      );
+      client.sendPacket(68, (w) => w.str("viewed"));
+      client.sendPacket(293, (w) => w.str("mypage"));
+      client.sendPacket(295, (w) => w.u8(5).str("follow"));
+      client.sendPacket(296, (w) => w.str("tail"));
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("profileForm65: u8a=1 s1=n s2=g u8b=2 s3=m u8c=3 s4=e s5=p u8d=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("profileStr68: str=viewed"))).toBe(true);
+      expect(lines.some((l) => l.includes("profileMyPage293: str=mypage"))).toBe(true);
+      expect(lines.some((l) => l.includes("profileFormTail295: u8=5 str=follow"))).toBe(true);
+      expect(lines.some((l) => l.includes("profileStr296: str=tail"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("login-stage dialogs 29/32/34/35/36/45 parse at stage 1", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(29, (w) => w.str("id").str("pw").str("tok"));
+      client.sendPacket(32, (w) => w.u8(1).str("k").str("v").u8(2).u32(99));
+      client.sendPacket(34, (w) => w.u8(1).str("nn"));
+      client.sendPacket(35, (w) => w.str("a").str("b").str("c").str("d").str("e").u8(1).str("f").str("g"));
+      client.sendPacket(36, (w) => w.str("x").str("y").u8(3));
+      client.sendPacket(45, (w) => w.str("q1").str("q2").str("a1").str("a2"));
+      await Bun.sleep(150);
+      expect(lines.some((l) => l.includes("nexonClub29: a=id b=pw c=tok"))).toBe(true);
+      expect(lines.some((l) => l.includes("keyAuth32: u8a=1 s1=k s2=v u8b=2 u32=99"))).toBe(true);
+      expect(lines.some((l) => l.includes("newUser34: u8=1 str=nn"))).toBe(true);
+      expect(lines.some((l) => l.includes("newUser35: s1=a s2=b s3=c s4=d s5=e u8=1 s6=f s7=g"))).toBe(true);
+      expect(lines.some((l) => l.includes("newUser36: s1=x s2=y u8=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("findPassword45: a=q1 b=q2 c=a1 d=a2"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("chat/permission 16/39/47 parse ungated (count-list / u8 / u32+u8+str)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(16, (w) => w.u8(2).str("chan1").str("chan2"));
+      client.sendPacket(39, (w) => w.u8(0));
+      client.sendPacket(47, (w) => w.u32(0xabcdef01).u8(1).str("cfg"));
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("chatConfig16: count=2 items=[chan1, chan2]"))).toBe(true);
+      expect(lines.some((l) => l.includes("permission39: u8=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("chatConfig47: u32=2882400001 u8=1 str=cfg"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      await toLobby(client);
+      client.sendPacket(43, (w) => w.u8(1).u32(7).u32(9).u8(0xff));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("C→S 43 questAction43: malformed (trailing 1 byte(s))"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 43 questAction43: u8="))).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
 describe("round AA: group-2 page (S→C 69, §13.13)", () => {
   function captureLog(): { lines: string[]; log: Logger } {
     const lines: string[] = [];

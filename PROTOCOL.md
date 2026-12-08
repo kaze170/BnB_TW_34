@@ -1,3 +1,32 @@
+
+### 13.18 Round BZ-cont — quest / profile / login-dialog / chat-config absorbs
+
+The census re-id sweep (round BY-cont, `notes_census_gaps.txt`) plus the
+shape walk surfaced 16 C→S ids whose builders are reachable in flows our
+server already stages. All ship as parse+log absorbs (no pending-flag side
+effects — the builders only write local optimistic state):
+
+| id | shape | sender / stage |
+|---|---|---|
+| 43, 44 | `[u8, u32, u32]` | CQuestWnd quest action (`sub_4B2195` L375246 / `sub_59F41B` L371831) — quest UI over the lobby, `[11]`, pairs with S→C 78 |
+| 65 | `[u8, str, str, u8, str, u8, str, str, u8]` | MyPage form submit (`sub_598BB3` L366744-62), `[11]` |
+| 295 | `[u8, str]` | 65's conditional follow-up (re-id L366759, guard `sub_595A5F(this+50076)`), `[11]` |
+| 68 | `[str]` | MyPage string request — 5 senders (L182085/196565/357938/368766 + re-id L357916), `[11]` |
+| 293 | `[str]` | `sub_58D1EB` L357912 first send of the 293→68→296 sequence, `[11]` |
+| 296 | `[str]` | same sequence's conditional third send (re-id L357921, gated `*(this+3065)==0`), `[11]` |
+| 29 | `[str, str, str]` | CNexonClubDlg (`sub_4BF67A` L113398), `[1]` |
+| 32 | `[u8, str, str, u8, u32]` | CEKeyClientHandler key auth (`sub_5EF629` L406809), `[1]` |
+| 34 | `[u8, str]` | CNewUserWithPTDlg (L163549), `[1]` |
+| 35 | `[str×5, u8, str, str]` | same dialog family (L163790-97), `[1]` |
+| 36 | `[str, str, u8]` | same dialog family (L164196-98), `[1]` |
+| 45 | `[str, str, str, str]` | CFindPasswordDlg (L158229-32), `[1]` |
+| 16 | `[u8 count, count×str]` | chat-config submit — two sites: instance-manager family L173300 (count = v5) and the count=1 DenyAllChatOn save L184831; stage uncertain → ungated |
+| 39 | `[u8]` | CPermissionMan ack (L170082-84); stage uncertain → ungated |
+| 47 | `[u32, u8, str]` | chat-config save's `dword_8D1928` variant (L184825-34, `v14[2540]==1` path; shared tail with 16 writes nothing more — send via `sub_661042` rate limiter); stage uncertain → ungated |
+
+Tests: `round BZ-cont: quest/profile/dialog/chat absorbs` in
+`server/test/handshake.test.ts` (5 tests — parse at the gated stages, the
+login-stage negative, and a strict-tail malformed case).
 # BnB TW (`CA.exe`) Network Protocol — Reverse-Engineering Findings
 
 Source of truth: Hex-Rays decompile `CA.exe.c` (binary `CA.exe`, MSVC, image base `0x400000`).
@@ -411,12 +440,12 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 209 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 214 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated; round BZ-cont adds 16 quest/profile/dialog/chat absorbs → 50 of 77 gated, 27 ungated** (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
 
 | scope | ids | evidence |
 |---|---|---|
-| `[1]` | 389 | sole sender `sub_630792` replies while the tracker is still at 1 (§12.6) |
-| `[11]` | 67, 75, 76, 80, 104, 388 | lobby room-detail / create / join / strategy / admin-popup / global button (§13.7, §13.10) |
+| `[1]` | 389, 29, 32, 34, 35, 36, 45 | 389 = sole sender `sub_630792` replies while the tracker is still at 1 (§12.6); 29/32/34/35/36/45 = login-stage dialogs (§13.18) |
+| `[11]` | 67, 75, 76, 80, 104, 388, 43, 44, 65, 68, 293, 295, 296 | lobby room-detail / create / join / strategy / admin-popup / global button (§13.7, §13.10); 43/44 = CQuestWnd quest action and 65/68/293/295/296 = MyPage/profile family — both UIs open over the lobby (§13.18) |
 | `[11, 12]` | 77, 78 | leave/arrival while the tracker may still read the other stage (§13.8/§13.11) |
 | `[11, 12, 16, 17, 18]` | 21 | invite popup over chat-capable stages (§13.4) |
 | `[12, 18]` | 83, 89, 93 | prepare family (rounds N/J) |
@@ -427,7 +456,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 | `[17]` | 100, 101 | exchange (round U's mode-3 tail sits on 100) |
 | `[18]` | 96 | prepare-practice |
 | `[20]` | 366, 367, 373, 374, 375, 376, 378, 379, 380, 382 | square family (round BY) — every sender is a CSquareStage method (0x5E8..0x5EF), so the whole set is stage-20 only; 367 = player-list ack (§13.17), 366 = square-ready, 373–382 = object/enter/prompt traffic (§13.16) |
-| *(ungated)* | 7, 8, 9, 11, 12, 13, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 368, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
+| *(ungated)* | 7, 8, 9, 11, 12, 13, 16, 39, 47, 64, 66, 71, 73, 79, 82, 98, 103, 264, 292, 297, 299, 304, 305, 314, 365, 368, 391 | senders span stages we have not fully enumerated — the entry sequence (314/64/79/297/264/304/11) runs from login/select-server/exchange/square, C→S 12 has lobby/square/dialog senders, 66/73 arrive wherever the page opens, 7/8 fire from any stage, 98/103 per §13.12 |
 
 The client's own three-table **receive** pipeline (general `dword_9222A8` → game `dword_8D8EC8` → stage VT+184, §12.2) is mapped in `notes_dispatch_tables.txt` — it is the client's S→C path, not replicated as a server structure; unknown ids are logged. The rest of game logic is left to the game-logic layer.
 

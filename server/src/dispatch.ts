@@ -1076,6 +1076,113 @@ export function registerLobbyHandlers(
       throw e;
     }
   }, [20]);
+  // Round BZ-cont: quest / profile / login-dialog / chat-config absorbs —
+  // the reachable remainder of the census open set after the re-id sweep
+  // (all shapes are the exact builder write sequences; A40=u8, A60=u16,
+  // A80=u32, AD0=str).
+  // 43/44 = CQuestWnd quest action `[u8, u32, u32]` (43: sub_4B2195
+  // L375246, u8 = this+304, u32 = sub_64AFBE result, u32 = slot; 44:
+  // sub_59F41B L371831, same shape) — the quest UI opens over the lobby
+  // (clientStage 11, LOBBY_STATE=id78 pushes the S→C 78 state that lists
+  // quest rows); both pair with S→C 78.
+  registerAbsorb(dispatcher, 43, [11], (r) => {
+    const a = r.u8(), b = r.u32(), c = r.u32();
+    return `u8=${a} u32a=${b} u32b=${c}`;
+  }, true, "questAction43");
+  registerAbsorb(dispatcher, 44, [11], (r) => {
+    const a = r.u8(), b = r.u32(), c = r.u32();
+    return `u8=${a} u32a=${b} u32b=${c}`;
+  }, true, "questAction44");
+  // 65 = MyPage form submit `[u8, str, str, u8, str, u8, str, str, u8]`
+  // (sub_598BB3 L366744-62 single path; the conditional tail
+  // sub_595A5F(this+50076) re-ids the SAME packet to 295 `[u8, str]` —
+  // see 295 below, registered as its own id).
+  registerAbsorb(dispatcher, 65, [11], (r) => {
+    const u8a = r.u8(), s1 = r.str(), s2 = r.str(), u8b = r.u8();
+    const s3 = r.str(), u8c = r.u8(), s4 = r.str(), s5 = r.str(), u8d = r.u8();
+    return `u8a=${u8a} s1=${s1} s2=${s2} u8b=${u8b} s3=${s3} u8c=${u8c} s4=${s4} s5=${s5} u8d=${u8d}`;
+  }, true, "profileForm65");
+  // 68 = MyPage string request `[str]` (sub_58D1EB L357938 + parallel
+  // senders L182085/L196565/L368766); the same builder re-ids the packet
+  // to 293 `[str]` then conditionally to 296 `[str]` — three sends, one
+  // ctor (gated *(this+3065)==0 for 296).
+  registerAbsorb(dispatcher, 68, [11], (r) => {
+    const v = r.str();
+    return `str=${v}`;
+  }, true, "profileStr68");
+  registerAbsorb(dispatcher, 293, [11], (r) => {
+    const v = r.str();
+    return `str=${v}`;
+  }, true, "profileMyPage293");
+  // 295 = the 65 follow-up `[u8, str]` (re-id at L366759 after the 65
+  // finalize — send order: 65, then 295).
+  registerAbsorb(dispatcher, 295, [11], (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str=${b}`;
+  }, true, "profileFormTail295");
+  // 296 = the 68/293 sequence's conditional third send `[str]` (re-id
+  // L357921).
+  registerAbsorb(dispatcher, 296, [11], (r) => {
+    const v = r.str();
+    return `str=${v}`;
+  }, true, "profileStr296");
+  // 29 = CNexonClubDlg `[str, str, str]` (sub_4BF67A L113398-12) — login
+  // stage dialog (clientStage 1).
+  registerAbsorb(dispatcher, 29, [1], (r) => {
+    const a = r.str(), b = r.str(), c = r.str();
+    return `a=${a} b=${b} c=${c}`;
+  }, true, "nexonClub29");
+  // 32 = CEKeyClientHandler `[u8, str, str, u8, u32]` (sub_5EF629
+  // L406809-13) — login-stage key auth.
+  registerAbsorb(dispatcher, 32, [1], (r) => {
+    const a = r.u8(), b = r.str(), c = r.str(), d = r.u8(), e = r.u32();
+    return `u8a=${a} s1=${b} s2=${c} u8b=${d} u32=${e}`;
+  }, true, "keyAuth32");
+  // 34 = CNewUserWithPTDlg `[u8, str]` ×2 (L163549/L164196 region),
+  // 36 = `[str, str, u8]` (L164196-98), 35 = `[str×5, u8, str, str]`
+  // (L163790-97) — login-stage new-user dialogs.
+  registerAbsorb(dispatcher, 34, [1], (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str=${b}`;
+  }, true, "newUser34");
+  registerAbsorb(dispatcher, 35, [1], (r) => {
+    const s1 = r.str(), s2 = r.str(), s3 = r.str(), s4 = r.str(), s5 = r.str();
+    const a = r.u8(), s6 = r.str(), s7 = r.str();
+    return `s1=${s1} s2=${s2} s3=${s3} s4=${s4} s5=${s5} u8=${a} s6=${s6} s7=${s7}`;
+  }, true, "newUser35");
+  registerAbsorb(dispatcher, 36, [1], (r) => {
+    const a = r.str(), b = r.str(), c = r.u8();
+    return `s1=${a} s2=${b} u8=${c}`;
+  }, true, "newUser36");
+  // 45 = CFindPasswordDlg `[str, str, str, str]` (L158229-32) — login
+  // stage.
+  registerAbsorb(dispatcher, 45, [1], (r) => {
+    const a = r.str(), b = r.str(), c = r.str(), d = r.str();
+    return `a=${a} b=${b} c=${c} d=${d}`;
+  }, true, "findPassword45");
+  // 16 = chat-config submit `[u8 count, count×str]` — two send sites:
+  // L173300 (instance-manager family, count = v5) and L184831 (the
+  // count=1 variant of the DenyAllChatOn save path, shared with 47).
+  // Stage uncertain (dialog over lobby or chatting) → ungated.
+  registerAbsorb(dispatcher, 16, undefined, (r) => {
+    const n = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(r.str());
+    return `count=${n} items=[${items.join(", ")}]`;
+  }, true, "chatConfig16");
+  // 39 = `[u8 0]` permission ack (CPermissionMan region, L170082-84) —
+  // stage uncertain → ungated.
+  registerAbsorb(dispatcher, 39, undefined, (r) => {
+    const v = r.u8();
+    return `u8=${v}`;
+  }, true, "permission39");
+  // 47 = the chat-config save's dword_8D1928 variant `[u32, u8, str]`
+  // (L184825-34, v14[2540]==1 path; the shared tail after the id split
+  // writes nothing more to the packet — send via sub_661042 rate limiter).
+  registerAbsorb(dispatcher, 47, undefined, (r) => {
+    const a = r.u32(), b = r.u8(), c = r.str();
+    return `u32=${a} u8=${b} str=${c}`;
+  }, true, "chatConfig47");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

@@ -2,12 +2,15 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 226-id census + 61 registered it is
-165 — round BY added the9 square-family absorbs 366/373/374/375/376/
+(round-N figure; against today's 226-id census + 77 registered it is
+149 — round BY added the9 square-family absorbs 366/373/374/375/376/
 378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
 the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
 CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
-+20 re-id-only ids and +9 backfill sites were added → 226 ids / 414 sites).
++20 re-id-only ids and +9 backfill sites were added → 226 ids / 414
+sites; round BZ-cont then absorbed the16 reachable ids — 43/44 quest,
+65/68/293/295/296 MyPage, 29/32/34/35/36/45 login dialogs, 16/39/47
+chat/permission (PROTOCOL.md §13.18) → 77 registered / 149 unhandled).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -136,30 +139,36 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 165-unhandled remainder (226 census − 61 registered, round BY-cont
+- the 149-unhandled remainder (226 census − 77 registered, round BZ-cont
   recompute; extraction = registerAbsorb(dispatcher, id) + dispatcher.register
   (multiline) + logOnly(id), re-derived round BX = 52 unique, +9 square
-  family round BY = 61) breaks down by id range as:
+  round BY = 61, +16 quest/profile/dialog/chat round BZ-cont = 77) breaks
+  down by id range as:
     A. login/handshake 0-13 ......... 6  (0, 3, 4, 5, 6, 10)
-    B. early misc 14-45 ............ 13  (16, 20, 22, 29, 32, 34-37, 39,
-                                          43-45 — 16/39 are round BY-cont
-                                          re-id additions)
-    C. social/profile/shop 46-74 .... 6  (47, 65, 68, 70, 72, 74 — 47 is
-                                         round BY-cont re-id)
+    B. early misc 14-45 ............ 3  (20, 22, 37)
+    C. social/profile/shop 46-74 .... 3  (70, 72, 74)
     D. room/prepare/slot 75-104 ..... 1  (81 — the rest are registered)
     E. mid 105-200 .................. 51  (105-118, 120-124, 126-151,
-                                        154-159 — +107/108/110-112/120/
-                                        121/135/143 are round BY-cont re-id)
-    F. late 201-400 .................. 88  (258, 272-275, 277-289, 291, 293,
-                                        295, 296, 298, 300-303, 306-313,
-                                        315, 316, 318, 320, 321, 324-333,
-                                        335-350, 352-359, 363, 364, 369-372,
-                                        377, 383-387, 392, 394 — 273/295/
-                                        296/298/312/369-372 are round BY-cont
-                                        re-id; 366/373-376/378-380/382
-                                        absorbed round BY)
+                                        154-159 — in-match CGameMsgCache/
+                                        position traffic our flows never
+                                        trigger)
+    F. late 201-400 .................. 85  (258, 272-275, 277-289, 291, 298,
+                                        300-303, 306-313, 315, 316, 318,
+                                        320, 321, 324-333, 335-350, 352-359,
+                                        363, 364, 369-372, 377, 383-387,
+                                        392, 394 — shop/market/square-cache
+                                        and game-range traffic; 366/373-376/
+                                        378-380/382 absorbed round BY)
   E/F dominate: in-match, social, square/shop/market traffic our flows
   never trigger. Re-run this diff after any new flow is mapped.
+
+Round BZ-cont — absorbed (16): 43/44 quest `[u8,u32,u32]` [11]; 65 MyPage
+form `[u8,str,str,u8,str,u8,str,str,u8]`, 68 `[str]`, 293 `[str]`,
+295 `[u8,str]`, 296 `[str]` all [11]; login-stage dialogs 29 `[str,str,str]`,
+32 `[u8,str,str,u8,u32]`, 34 `[u8,str]`, 35 `[str×5,u8,str,str]`,
+36 `[str,str,u8]`, 45 `[str,str,str,str]` all [1]; chat/permission 16
+`[u8 count,count×str]`, 39 `[u8]`, 47 `[u32,u8,str]` ungated (stage
+uncertain). Full evidence + tests: PROTOCOL.md §13.18.
 
 Round BY-cont — census re-id blind spot closed (20 new ids / +9 sites)
 -----------------------------------------------------------------------
@@ -200,7 +209,12 @@ Backfilled sites on existing rows: 68 += L357916 (inside the same
 sub_58D1EB sequence), 154 += L77100/L86386 (default-ctor flushes) +
 L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
-Registered-status of all20 new ids: none — they join the unhandled 165.
+Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
+(16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
+(43/44/65/68/293/29/32/34/35/36/45) → 77 registered; the other15 re-id
+ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
+273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
+no flow of ours builds their content.
 
 Round Q — census blind spot ids 2–63 + heartbeat absorb
 =======================================================
