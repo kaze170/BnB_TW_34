@@ -1336,6 +1336,67 @@ export function registerLobbyHandlers(
   }, true, "uiSelect394");
   // (106 = builder sub_4BB968 L166564 is bare with ZERO callers/refs —
   // dead code; the client can never build it → stays unregistered.)
+
+  // ── shop/market-stage batch (all single-site, no pending; the stages
+  // are CShopStageNew/CUserMarketStage — never entered in our flows, so
+  // every one is unreachable-today and ungated, like 81/291). ──────────
+  // 298 = [u8] — default ctor + re-id sub_5FDBE8(298) L350853 (shop
+  //   state byte this+69484), send sub_62F011.
+  registerAbsorb(dispatcher, 298, undefined, (r) => {
+    const v = r.u8();
+    return `u8=${v}`;
+  }, true, "shopState298");
+  // 320 = [u8] — sub_5C6770 region L339792 (shop), arg byte.
+  registerAbsorb(dispatcher, 320, undefined, (r) => {
+    const v = r.u8();
+    return `u8=${v}`;
+  }, true, "shopCmd320");
+  // 324 = [u8, u8] — CUserMarketStage L422656 (guard this+17372==0),
+  //   kind + shop state this+69484.
+  registerAbsorb(dispatcher, 324, undefined, (r) => {
+    const a = r.u8(), b = r.u8();
+    return `u8a=${a} u8b=${b}`;
+  }, true, "marketFlag324");
+  // 327 = [u8] — CUserMarketStage L422599 (guard this+2549≠0 after the
+  //   6202 command), shop state this+69484.
+  registerAbsorb(dispatcher, 327, undefined, (r) => {
+    const v = r.u8();
+    return `u8=${v}`;
+  }, true, "marketState327");
+  // 328 = [u8, u8, u16, u8] — CUserMarketStage L421575 (row identity:
+  //   sub_5DB6CD + a2 fallback sub_5DB6DE, u16 this+23292, u8 this+23296).
+  registerAbsorb(dispatcher, 328, undefined, (r) => {
+    const a = r.u8(), b = r.u8(), c = r.u16(), d = r.u8();
+    return `u8a=${a} u8b=${b} u16=${c} u8c=${d}`;
+  }, true, "marketRow328");
+  // 329 = [u32, u32] — CUserMarketStage L425490 (purchase confirm; the
+  //   nearby UMErrNotEnoughLucci box is the failure path).
+  registerAbsorb(dispatcher, 329, undefined, (r) => {
+    const a = r.u32(), b = r.u32();
+    return `u32a=${a} u32b=${b}`;
+  }, true, "marketBuy329");
+  // 330 = [u32] — CUserMarketStage L420108 (single u32 request).
+  registerAbsorb(dispatcher, 330, undefined, (r) => {
+    const v = r.u32();
+    return `u32=${v}`;
+  }, true, "marketReq330");
+  // 331 = [str, u16, u8] — CUserMarketStage L420132 (name + u16
+  //   this+23292 + u8 this+23296 — the same tail as 328).
+  registerAbsorb(dispatcher, 331, undefined, (r) => {
+    const a = r.str(), b = r.u16(), c = r.u8();
+    return `str="${a}" u16=${b} u8=${c}`;
+  }, true, "marketName331");
+  // 332 = [u8, u32] — CUserMarketStage L422964 (state + atol amount).
+  registerAbsorb(dispatcher, 332, undefined, (r) => {
+    const a = r.u8(), b = r.u32();
+    return `u8=${a} u32=${b}`;
+  }, true, "marketAmt332");
+  // 333 = [u32] — CUserMarketStage L427097 (guard this+563<=this+554 —
+  //   the lucci balance check before the UMErrNotEnoughLucci box).
+  registerAbsorb(dispatcher, 333, undefined, (r) => {
+    const v = r.u32();
+    return `u32=${v}`;
+  }, true, "marketLucci333");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

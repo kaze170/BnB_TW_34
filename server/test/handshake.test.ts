@@ -4696,6 +4696,43 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("shop/market batch 298/320/324/327-333 parse (all ungated)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(298, (w) => w.u8(3));
+      client.sendPacket(320, (w) => w.u8(4));
+      client.sendPacket(324, (w) => w.u8(1).u8(2));
+      client.sendPacket(327, (w) => w.u8(5));
+      client.sendPacket(328, (w) => w.u8(1).u8(2).u16(300).u8(4));
+      client.sendPacket(329, (w) => w.u32(100).u32(200));
+      client.sendPacket(330, (w) => w.u32(0xdeadbeef));
+      client.sendPacket(331, (w) => w.str("item").u16(7).u8(8));
+      client.sendPacket(332, (w) => w.u8(9).u32(1000));
+      client.sendPacket(333, (w) => w.u32(55));
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("shopState298: u8=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("shopCmd320: u8=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketFlag324: u8a=1 u8b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketState327: u8=5"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketRow328: u8a=1 u8b=2 u16=300 u8c=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketBuy329: u32a=100 u32b=200"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketReq330: u32=3735928559"))).toBe(true);
+      expect(lines.some((l) => l.includes('marketName331: str="item" u16=7 u8=8'))).toBe(true);
+      expect(lines.some((l) => l.includes("marketAmt332: u8=9 u32=1000"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketLucci333: u32=55"))).toBe(true);
+      // malformed tails warn
+      client.sendPacket(333, (w) => w.u32(1).u8(2));
+      client.sendPacket(329, (w) => w.u32(1).u32(2).u8(3));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("marketLucci333: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("marketBuy329: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

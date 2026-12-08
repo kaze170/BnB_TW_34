@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 220 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (31 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + square C→S family 366/373–380/382 absorbs + auto-join reply knob + square join 330/331 push + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup + round BZ-cont quest/profile/dialog/chat absorbs 43/44/65/68/293/295/296/29/32/34/35/36/45/16/39/47 + instance-name 22 + chat-pair 20 + shop upload 37/321 + chat C-group 70/72/74 + shop-stage 81 + single-sites 105/364/291/392/394)
+npm test                    # bun test — 221 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (31 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + square C→S family 366/373–380/382 absorbs + auto-join reply knob + square join 330/331 push + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup + round BZ-cont quest/profile/dialog/chat absorbs 43/44/65/68/293/295/296/29/32/34/35/36/45/16/39/47 + instance-name 22 + chat-pair 20 + shop upload 37/321 + chat C-group 70/72/74 + shop-stage 81 + single-sites 105/364/291/392/394 + shop/market 298/320/324/327-333)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -167,8 +167,8 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   behind `SQUARE_AUTOJOIN_REPLY` (default none).
 - **census-gap triage + two more absorbs** (round N): diffing
   [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 226 after round Q's ids 2–63 backfill + round BY-cont's re-id sweep) against the
-  dispatcher found 146 unhandled ids at round N (136 against today's
-  226-id census + 90 registered — the9 square-family absorbs of round BY
+  dispatcher found 146 unhandled ids at round N (126 against today's
+  226-id census + 100 registered — the9 square-family absorbs of round BY
   + the round BY-cont census re-id fix + the round BZ-cont quest/profile/
   dialog/chat absorbs))
   — characterized in
@@ -366,10 +366,11 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   census now = **226 ids / 414 sites**; round BZ-cont then absorbed the 16
   reachable ids of that set (43/44 quest, 65/68/293/295/296 MyPage, 29/32/
   34/35/36/45 login dialogs, 16/39/47 chat/permission — §13.18) → **78
-  registered / 136 unhandled** (round BZ-cont also absorbed instance-name
+  registered / 126 unhandled** (round BZ-cont also absorbed instance-name
   22, chat-pair 20, shop 37/321, chat C-group 70/72/74, shop-stage 81,
-  and single-sites 105/364/291/392/394 — 106 is dead code, never
-  registered by design); families + sites itemized in
+  single-sites 105/364/291/392/394, and the shop/market batch
+  298/320/324/327-333 — 106 is dead code, never registered by design);
+  families + sites itemized in
   `notes_census_gaps.txt`.
   UDP-side ids 2/4/7/8/9/10/11 on `CSendPacketUDP` are the separate game
   transport — out of scope.
