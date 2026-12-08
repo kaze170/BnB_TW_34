@@ -315,8 +315,10 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay CLOSED round R —
    round AA mapped its consumers (lobby-enter refresh + userid lookup,
    no client fetch exists); round BB ships the evidenced analog behind
    ROSTER_GROUP3=push (cap-3, PROTOCOL.md §13.13 — real event still
-   uncaptured). group4 (256) TW no-op while the session list
-   is 0, roster refresh-on-presence (CLOSED round S:
+   uncaptured). group4 (256) — round BZ-cont pairing: its fetch is
+   **C→S 314** (pending obj+2572 set at the send, cleared only by the256
+   fill `sub_4C51BC` end or the CUserMap reset) — payload stays unread
+   while the TW session list is 0; roster refresh-on-presence (CLOSED round S:
    PROFILE_73=auto answers C→S 66 with the full MyPage/UserPage-73 body —
    self a7=1 arms dword_8D89E8 — and LOBBY_ROSTER=push sends bare S→C 316
    to stage-11 peers on entry/departure/disconnect; POST_LOBBY=id73 `[u32 0]`

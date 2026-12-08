@@ -554,7 +554,7 @@ Reached from §12: `POST_LOGIN=id13` → `sub_4DB6BE` → `sub_62F96A(11)`, or `
 
 - `dword_8D61AC` = the **`CUserMap` singleton** (`TSingleton`, ctor L175424); its once-flags are zeroed with it (`sub_4C496C`, L175179 — reset path), so **314/64 fire on the first lobby entry of each CUserMap lifetime** (every fresh session).
 - Fresh login → lobby with default config: the client sends **314, 64, 297** (79 skipped as above; 299/264/304/11 are mode/config dependent).
-- All entry sends are fire-and-forget — the client never waits for a reply to any of them. The one send that *is* answered in the real flow is the **64 page fetch**: its pending flag (obj+1049) clears only when **S→C 72** lands (round R — `LOBBY_ROSTER=page`, §13.13). The step-3 **79** fetch pairs the same way with **S→C 69** (pending obj+2096; round AA) — but its session-list gate is 0 on TW, so it never fires.
+- Entry sends are fire-and-forget *except the fetch pairings*: **64 ↔ S→C 72** (pending obj+1049, round R), **79 ↔ S→C 69** (pending obj+2096, round AA — session-list gate 0 on TW, never fires), and — round BZ-cont — **314 ↔ S→C 256** (pending obj+2572: set when314 sends, cleared only by the256 fill or the CUserMap reset; the client therefore treats256 as314's answer, the group4 session-presence fill). With the TW session list at 0 a256 answer would consume no payload bytes (§13.13), so the pairing changes no wire behavior our reference server needs.
 - **Second 314 trigger (round I)**: the guild-mark push **S→C 353** (broadcast
   listener `sub_59A573` → `sub_596A60`, L365209: `u8 code`; code 0 → `u32 mark,
   u8 idx` → `sub_606E15` mark-store update → the client **re-sends 314**,
@@ -941,7 +941,7 @@ fetches; every fill is a `CStage` base-dispatcher id (chain §13.7):
 | **64** `[u16 absIndex]` — `sub_4C4798` (L175081): absIndex = obj+1047 + rel, pending obj+1049 blocks re-fetch | **72** `[u16 header, u8 count, count×UserSimpleInfo]` — `sub_4C5051` (L175495): stores header obj+1047, clears pending, stamp obj+1048 = `timeGetTime()` | +8 | 11 | entry-sequence step 2 (§13.1); the only fetch that fires on TW (session-list = 0 skips 79) |
 | **79** `[u16 absIndex]` — `sub_4C4815` (L175107), pending obj+2096 | **69** `[u16, u8 count, count×UserSimpleInfo]` — `sub_4C50F2` (L175538), header obj+2095 — *round AA correction: this cell said "3" (a step-number misfile from §13.1's `#` column; the fill is dispatched only by the base-table id69 branch and is the sole clearer of pending 2096 / storer of header 2095, decision 17)* | +4200 | 11 | same shape; fires only when the session list > 0 (never on TW — §7.4's id4 count must be 0) |
 | — (no client fetch — no pending flag; pure push) | **240** `[u8 count, count×UserSimpleInfo]` — `sub_4C5168` (L175571) | +8388 | 3 | no header/pending. **Round AA**: group3 = a 3-slot *userid* list — consumers = the lobby-enter refresh loop (`sub_4EF2D0` L212162–79, mode-predicate `!sub_62138C ∧ sub_62136D` gated, rederives each entry's strings) and the name lookup in `sub_4C8D4C` (L179167–75: `_mbscmp` against entry+8 → match flag + `NotValidUserId` path); none of the four consumer UI paths sends a packet — the server-side push event is capture-needed |
-| — | **256** — `sub_4DB778` (L194978) → `sub_4C51BC` (L175599): `sessionListSize×[u8 present, (present → UserSimpleInfo, u32)]` + session-byte sync into `dword_8D1AD0+560` — **no-op while the TW session list is 0** | +9528 | 2 | loop bound = `sub_66249E(dword_8D1810)` |
+| **314** (once-flag obj+2572 — set at the send `sub_4C48B5` L175150, cleared only by this fill L175642 or the CUserMap reset `sub_4C4BB7`; blocks a re-send while set — round BZ-cont pairing, same set/clear pattern as 64↔72 and 79↔69) | **256** — `sub_4DB778` (L194978) → `sub_4C51BC` (L175599): `sessionListSize×[u8 present, (present → UserSimpleInfo, u32, u8)]` + session-byte sync into `dword_8D1AD0+560` — **payload unread while the TW session list is 0** (the bound gates every read; the pending clear at L175642 runs unconditionally) | +9528 | 2 | loop bound = `sub_66249E(dword_8D1810)`; per-row tail after `sub_4C4D20` = `u32` (L175627) then `u8` (L175629) |
 
 **UserSimpleInfo wire layout** — `sub_4C4D20` (L175353) read order (reader
 helpers per §13.7: `sub_723680/7236A0` = str = masked u16 len + bytes):
@@ -994,9 +994,10 @@ then loops the count **without a clamp** (L175581–175594) → the builder caps
 at **3 rows** (first-3 peers in insertion order), so a larger peer set can
 never overrun the client's buffer. The real server's push event remains
 capture-needed — this trigger is our evidenced analog. **S→C 256 stays
-unpushed**: its loop bound is the *client's* own session-list size
-(`sub_66249E(dword_8D1810)`), unknowable server-side, and with that list 0
-(TW, §7.4) a push would be a no-op at best. The **config(30) tail** now has
+unpushed**: its fetch is **C→S 314** (round BZ-cont — pending obj+2572,
+cleared only by the256 fill), but its loop bound is the *client's* own
+session-list size (`sub_66249E(dword_8D1810)`), unknowable server-side,
+and with that list 0 (TW, §7.4) a push would consume nothing at best. The **config(30) tail** now has
 a knob too: **`CONFIG_30=off|on` (default `off`)** — `on` emits the gated
 `str(+264)` after `u32(+260)` in every UserSimpleInfo (72/69/240/328; empty
 string, content unevidenced). Both readers gate it identically:

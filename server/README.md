@@ -336,9 +336,11 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   the correction that the old "S→C 3" attribution was a step-number
   misfile) and group3 ships (S→C 240 behind `ROSTER_GROUP3=push`, round BB
   — trigger = the evidenced stage-11 set-change analog; the *real* server's
-  push event is still capture-needed); still open: S→C 256 (session-keyed —
-  the loop bound is the client's own session-list size, unknowable
-  server-side; TW no-op while that list is 0); (b) the *real* server's
+  push event is still capture-needed); S→C 256 now has its
+  fetch pairing (round BZ-cont: C→S 314's once-flag obj+2572 is cleared
+  only by the256 fill) — but it stays unpushed: the loop bound is the
+  client's own session-list size, unknowable server-side; TW payload no-op
+  while that list is 0; (b) the *real* server's
   roster-refresh trigger is still unevidenced — the reference server ships
   its own behind `LOBBY_ROSTER=push` (bare S→C 316 on stage-11 set
   changes, round S); (c) the config(30) tail now has a knob
