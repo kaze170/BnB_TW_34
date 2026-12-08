@@ -2,15 +2,16 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 226-id census + 77 registered it is
-149 — round BY added the9 square-family absorbs 366/373/374/375/376/
+(round-N figure; against today's 226-id census + 78 registered it is
+148 — round BY added the9 square-family absorbs 366/373/374/375/376/
 378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
 the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
 CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
 +20 re-id-only ids and +9 backfill sites were added → 226 ids / 414
 sites; round BZ-cont then absorbed the16 reachable ids — 43/44 quest,
 65/68/293/295/296 MyPage, 29/32/34/35/36/45 login dialogs, 16/39/47
-chat/permission (PROTOCOL.md §13.18) → 77 registered / 149 unhandled).
+chat/permission (PROTOCOL.md §13.18), + instance-name 22 [u8,str]
+(stages 12/13/16/18/20) → 78 registered / 148 unhandled).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -143,13 +144,14 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 149-unhandled remainder (226 census − 77 registered, round BZ-cont
+- the 148-unhandled remainder (226 census − 78 registered, round BZ-cont
   recompute; extraction = registerAbsorb(dispatcher, id) + dispatcher.register
   (multiline) + logOnly(id), re-derived round BX = 52 unique, +9 square
-  round BY = 61, +16 quest/profile/dialog/chat round BZ-cont = 77) breaks
+  round BY = 61, +16 quest/profile/dialog/chat round BZ-cont = 77,
+  + instance-name 22 = 78) breaks
   down by id range as:
     A. login/handshake 0-13 ......... 6  (0, 3, 4, 5, 6, 10)
-    B. early misc 14-45 ............ 3  (20, 22, 37)
+    B. early misc 14-45 ............ 2  (20, 37)
     C. social/profile/shop 46-74 .... 3  (70, 72, 74)
     D. room/prepare/slot 75-104 ..... 1  (81 — the rest are registered)
     E. mid 105-200 .................. 51  (105-118, 120-124, 126-151,
@@ -229,7 +231,7 @@ L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
 Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
 (16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
-(43/44/65/68/293/29/32/34/35/36/45) → 77 registered; the other15 re-id
+(43/44/65/68/293/29/32/34/35/36/45 + 22) → 78 registered; the other15 re-id
 ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
 273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
 no flow of ours builds their content.
@@ -274,11 +276,13 @@ B. CHARACTERIZED, NOT ABSORBED (no evidenced TW-flow trigger)
   (sub_65941E / sub_65879D; chunks offset-driven by S→C 9) — both absorbed.
 - 10 (L410828 sub_5CFA34 China login; L415069 status-2 ReqDisconn).
 - 20 (L184627 sub_4CF61D) — string arg.
-- 22 — nine sites (sub_453F3B L81421; CChatStage L188684/189535;
-  CPrepareStage L221750/225859; CGameStage L252104/252603; L431968/432042):
-  payload [u8, str] through sub_618F3D(dword_8D1934 = the instance-manager
-  family that also carries C→S 72), guarded by lookup-nonempty — instance /
-  notice name candidate, semantics open.
+- 22 — RESOLVED round BZ-cont (PROTOCOL.md §13.18): absorbed as
+  `instanceName22` `[u8, str]`, stages [12,13,16,18,20] — nine sites
+  (sub_453F3B L81421; CChatStage L188684/189535; CPrepareStage
+  L221750/225859; CGameStage L252104/252603; L431968/432042), all guarded
+  by a non-empty sub_618F3D(dword_8D1934) instance-manager lookup; the
+  receive side (S→C 22, sub_521F98) parses a delimited notice string —
+  id reuse, different shape.
 - 29 (L113398 sub_4778C7), 34/35/36 (L163548/163788/164195 sub_4B7EB9 /
   4B83F6 / 4B8FD3 family), 44 (L371831 sub_59F41B) — undecoded.
 - 43 (CQuestWnd L375246) — [u8, u32, u32] quest action, pairs with S→C 78's

@@ -1183,6 +1183,20 @@ export function registerLobbyHandlers(
     const a = r.u32(), b = r.u8(), c = r.str();
     return `u32=${a} u8=${b} str=${c}`;
   }, true, "chatConfig47");
+  // 22 = instance/notice name `[u8 key, str name]` — nine send sites, all
+  // guarded by a non-empty instance-manager lookup (sub_618F3D on
+  // dword_8D1934): square 373-companions L431968/432042, CChatStage
+  // L188684/189535, CPrepareStage L221750, CPrepareStagePractice L225859,
+  // CGameStage L252104/252603, and the in-game '-' chat command
+  // (sub_609172 case '-' → sub_453F3B, L81421). The receive side
+  // (S→C 22, sub_521F98 L256084) parses a delimited notice string
+  // (" : " / ", " → kind 0/1/2) — different shape, id reuse. Absorb-only;
+  // stages = the five sender families.
+  registerAbsorb(dispatcher, 22, [12, 13, 16, 18, 20], (r) => {
+    const key = r.u8();
+    const name = r.str();
+    return `key=${key} name=${name}`;
+  }, true, "instanceName22");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

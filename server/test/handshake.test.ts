@@ -4502,6 +4502,41 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("instance-name 22 parses [u8,str] at stage12; gate drops it at lobby", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { roomJoin: "success" }, log);
+    try {
+      await toLobby(client);
+      // negative: stage 11 is outside [12,13,16,18,20]
+      client.sendPacket(22, (w) => w.u8(5).str("Name"));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("C→S 22 ignored: client stage 11, expected 12/13/16/18/20"))).toBe(true);
+      expect(lines.some((l) => l.includes("instanceName22"))).toBe(false);
+      // join a room → stage 12
+      const room = harness.rooms.create("Room5", "");
+      expect(room).not.toBeNull();
+      client.sendPacket(76, (w) => {
+        w.u16(room!.slot);
+        w.u32(room!.sessionId);
+        w.str("");
+        w.u8(0);
+      });
+      const j = await client.nextPacket();
+      expect(j.id).toBe(83);
+      expect(j.reader.u8()).toBe(0);
+      client.sendPacket(22, (w) => w.u8(5).str("Name"));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("instanceName22: key=5 name=Name"))).toBe(true);
+      // malformed tail warns
+      client.sendPacket(22, (w) => w.u8(6).str("X").u8(9));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("instanceName22: malformed (trailing 1 byte(s)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);
