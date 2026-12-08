@@ -157,6 +157,14 @@
  *                                 only the code-0 failure forms apply; which of the
  *                                 two failure boxes the real TW server picks for a
  *                                 given state is capture-blocked.
+ *   SQUARE_JOIN          none | push                      (default none — PROTOCOL.md §13.17)
+ *                        none   → no square presence broadcast (368/328 still flow)
+ *                        push   → square join-broadcast (round BY, §13.17): stable per-
+ *                                 occupant slot idx (first-free, freed on leave); on a
+ *                                 stage-20 entry push S→C 330 [u16 idx + one 328-entry]
+ *                                 to the existing stage-20 peers (upsert — sub_5EF80B
+ *                                 destroys+rebuilds), on a stage-20 leave/disconnect
+ *                                 push S→C 331 [u16 idx] (sub_5EAE0D slot destroy).
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -257,6 +265,7 @@ export type ChannelTableMode = "none" | "id79" | "id10";
  */
 export type SquareEntryMode = "none" | "id100";
 export type SquareAutoJoinReplyMode = "none" | "375" | "376";
+export type SquareJoinMode = "none" | "push";
 
 export interface ServerConfig {
   host: string;
@@ -285,6 +294,7 @@ export interface ServerConfig {
   channelTable: ChannelTableMode;
   squareEntry: SquareEntryMode;
   squareAutoJoinReply: SquareAutoJoinReplyMode;
+  squareJoin: SquareJoinMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -384,6 +394,10 @@ export function loadConfig(): ServerConfig {
   if (squareAutoJoinReply !== "none" && squareAutoJoinReply !== "375" && squareAutoJoinReply !== "376") {
     throw new Error("SQUARE_AUTOJOIN_REPLY must be none|375|376");
   }
+  const squareJoin = envStr("SQUARE_JOIN", "none");
+  if (squareJoin !== "none" && squareJoin !== "push") {
+    throw new Error("SQUARE_JOIN must be none|push");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -415,6 +429,7 @@ export function loadConfig(): ServerConfig {
     channelTable: channelTable as ChannelTableMode,
     squareEntry: squareEntry as SquareEntryMode,
     squareAutoJoinReply: squareAutoJoinReply as SquareAutoJoinReplyMode,
+    squareJoin: squareJoin as SquareJoinMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),

@@ -75,6 +75,12 @@ export class Connection {
    */
   clientStage = 1;
   /**
+   * Stable square slot index (round BY, SQUARE_JOIN=push) — first-free slot
+   * among the current stage-20 occupants, freed on leave/disconnect; the
+   * S→C 328/330 entries carry it and 331 removes exactly that slot.
+   */
+  squareIdx: number | null = null;
+  /**
    * Slot of the room this connection is in (RoomRegistry, §13.7), or null.
    * Set by C→S 75/76 success, cleared by C→S 77 (ROOM_LEAVE=id156) and by
    * the server's disconnect hook (registry.vacate).

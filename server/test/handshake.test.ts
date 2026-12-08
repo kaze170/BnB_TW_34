@@ -10,6 +10,7 @@ import { Store } from "../src/db.ts";
 import {
   createRoomNotifier,
   createRosterRefresher,
+  createSquareBroadcaster,
   Dispatcher,
   registerLobbyHandlers,
   registerPostLoginHandlers,
@@ -52,6 +53,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     channelTable: "none",
     squareEntry: "none",
     squareAutoJoinReply: "none",
+    squareJoin: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -77,6 +79,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const peers = new Set<Connection>();
   const notifier = createRoomNotifier(cfg.roomList, peers, log);
   const refresher = createRosterRefresher(cfg.lobbyRoster, cfg.rosterGroup3, cfg.config30, peers, log);
+  const squareBc = createSquareBroadcaster(cfg.squareJoin, cfg.config30, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
   registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
   registerLobbyHandlers(dispatcher, {
@@ -106,8 +109,14 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
       if (deleted) notifier.deleted(room);
       else notifier.membersChanged(room);
     },
-    onStageChange: (conn, from, to) => refresher.stageChanged(conn, from, to),
-    onDisconnected: (conn) => refresher.disconnected(conn),
+    onStageChange: (conn, from, to) => {
+      refresher.stageChanged(conn, from, to);
+      squareBc.stageChanged(conn, from, to);
+    },
+    onDisconnected: (conn) => {
+      refresher.disconnected(conn);
+      squareBc.disconnected(conn);
+    },
   });
   cfg.port = running.port; // advertised port for SERVER_LIST=self
   return {
@@ -3966,7 +3975,8 @@ describe("round Z: square player list (§13.17)", () => {
       expect(rowB.idx).toBe(1);
       expect(rowA.sid).not.toBe(rowB.sid);
 
-      // Join-broadcast to A is capture-needed — A hears nothing (§13.17).
+      // SQUARE_JOIN defaults to none — A hears nothing (§13.17; the
+      // push ships in the round-BY SQUARE_JOIN describe below).
       const heard = await Promise.race([
         a.nextPacket().then((p) => p.id),
         Bun.sleep(150).then(() => "silent"),
@@ -4163,6 +4173,225 @@ describe("round BY: square C→S family + auto-join reply (§13.16)", () => {
       expect(back).toBe("silent");
     } finally {
       client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round BY: square join broadcast (SQUARE_JOIN, §13.17)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  async function drain(client: ClientSim, n = 4): Promise<Array<{ id: number; reader: PayloadReader }>> {
+    const out: Array<{ id: number; reader: PayloadReader }> = [];
+    await Bun.sleep(50);
+    while (client.hasQueuedPacket() && out.length < n) out.push(await client.nextPacket());
+    return out;
+  }
+
+  /** Walk one square row (328 entry / 330 body) exactly as sub_5EF80B reads it. */
+  function readSquareRow(r: PayloadReader): { idx: number; sid: number; name: string } {
+    const idx = r.u16(); // sub_5F08A0 / sub_5F0878
+    const sid = r.u32(); // v5 → CUser+32
+    const name = r.str(); // UserSimpleInfo (sub_4C42FB)
+    r.u8();
+    r.u8();
+    r.u32();
+    r.u16();
+    expect(r.u32()).toBe(sid);
+    r.u32();
+    r.u32();
+    r.u32();
+    r.u8();
+    expect(r.u32()).toBe(sid);
+    r.u16();
+    r.u16();
+    r.u16();
+    r.u8(); // v46
+    r.u8(); // v43
+    r.u16();
+    r.u16();
+    r.u8();
+    expect(r.u16()).toBe(0); // v11 = 0
+    expect(r.u16()).toBe(0);
+    expect(r.u8()).toBe(0);
+    expect(r.u8()).toBe(0);
+    r.u8();
+    r.u8();
+    expect(r.u32()).toBe(0);
+    expect(r.u8()).toBe(0);
+    return { idx, sid, name };
+  }
+
+  const pushOpts = { squareEntry: "id100" as const, squareJoin: "push" as const };
+
+  /** A enters the square (100 → 368 → 328 idx0); returns A's row info. */
+  async function enterA(a: ClientSim, lines: string[]): Promise<{ idx: number; sid: number; name: string }> {
+    await drain(a);
+    a.sendPacket(368);
+    await Bun.sleep(100);
+    const list = await a.nextPacket();
+    expect(list.id).toBe(328);
+    expect(list.reader.u16()).toBe(1);
+    const row = readSquareRow(list.reader);
+    expect(list.reader.remaining).toBe(0);
+    expect(row.idx).toBe(0);
+    expect(lines.some((l) => l.includes("squareList328: count=1"))).toBe(true);
+    return row;
+  }
+
+  test("SQUARE_JOIN=push: B's entry upserts byte-exact S→C 330 (stable idx 1) to A", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client: a } = await login([0, 0, 0, 0], pushOpts, log);
+    let b: ClientSim | null = null;
+    try {
+      const rowA = await enterA(a, lines);
+
+      const second = await login([0, 0, 0, 0], pushOpts, log, harness);
+      b = second.client;
+      await drain(b);
+      b.sendPacket(368);
+      await Bun.sleep(100);
+      const listB = await b.nextPacket();
+      expect(listB.id).toBe(328);
+      expect(listB.reader.u16()).toBe(2);
+      const bRow0 = readSquareRow(listB.reader);
+      const bRow1 = readSquareRow(listB.reader);
+      expect(listB.reader.remaining).toBe(0);
+      expect(bRow0.idx).toBe(0);
+      expect(bRow1.idx).toBe(1);
+      expect(bRow0.name).toBe(rowA.name);
+
+      // A hears the join: one330 carrying B's row at B's stable idx 1.
+      const join = await a.nextPacket();
+      expect(join.id).toBe(330);
+      const row330 = readSquareRow(join.reader);
+      expect(join.reader.remaining).toBe(0);
+      expect(row330.idx).toBe(1);
+      expect(row330.name).toBe(bRow1.name);
+      expect(row330.sid).toBe(bRow1.sid);
+      expect(lines.some((l) => l.includes("→ S→C 330 squareJoin330: idx=1"))).toBe(true);
+    } finally {
+      a.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_JOIN=push: leaving the square (C→S 297 → stage 11) pushes S→C 331 [u16 idx]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client: a } = await login([0, 0, 0, 0], pushOpts, log);
+    let b: ClientSim | null = null;
+    try {
+      await enterA(a, lines);
+      const second = await login([0, 0, 0, 0], pushOpts, log, harness);
+      b = second.client;
+      await drain(b);
+      b.sendPacket(368);
+      await Bun.sleep(100);
+      const listB = await b.nextPacket();
+      expect(listB.id).toBe(328);
+      expect(listB.reader.u16()).toBe(2);
+      readSquareRow(listB.reader);
+      readSquareRow(listB.reader);
+      const join = await a.nextPacket();
+      expect(join.id).toBe(330);
+      readSquareRow(join.reader);
+
+      // A leaves the square — the tracker sees stage 20 → 11 via the
+      // evidenced lobby-enter C→S 297 (every-enter, §13.13).
+      await drain(a); // swallow anything the lobby enter may push (knobs off → none)
+      a.sendPacket(297);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("client stage 20 → 11"))).toBe(true);
+
+      const leave = await b.nextPacket();
+      expect(leave.id).toBe(331);
+      expect(leave.reader.u16()).toBe(0); // A entered first → stable idx 0
+      expect(leave.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("→ S→C 331 squareLeave331: idx=0"))).toBe(true);
+    } finally {
+      a.close();
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_JOIN=push: a disconnect pushes S→C 331 to the remaining peers", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client: a } = await login([0, 0, 0, 0], pushOpts, log);
+    let b: ClientSim | null = null;
+    try {
+      await enterA(a, lines);
+      const second = await login([0, 0, 0, 0], pushOpts, log, harness);
+      b = second.client;
+      await drain(b);
+      b.sendPacket(368);
+      await Bun.sleep(100);
+      const listB = await b.nextPacket();
+      expect(listB.id).toBe(328);
+      expect(listB.reader.u16()).toBe(2);
+      readSquareRow(listB.reader);
+      readSquareRow(listB.reader);
+      const join = await a.nextPacket();
+      expect(join.id).toBe(330);
+      readSquareRow(join.reader);
+
+      a.close(); // socket drop → onDisconnected while A holds square idx 0
+      const leave = await b.nextPacket();
+      expect(leave.id).toBe(331);
+      expect(leave.reader.u16()).toBe(0);
+      expect(leave.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("squareLeave331: idx=0") && l.includes("disconnected"))).toBe(true);
+    } finally {
+      b?.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_JOIN default none: no 330 on entry and no 331 on leave", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client: a } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    let b: ClientSim | null = null;
+    try {
+      await enterA(a, lines);
+      const second = await login([0, 0, 0, 0], { squareEntry: "id100" }, log, harness);
+      b = second.client;
+      await drain(b);
+      b.sendPacket(368);
+      await Bun.sleep(100);
+      const listB = await b.nextPacket();
+      expect(listB.id).toBe(328);
+      expect(listB.reader.u16()).toBe(2);
+      readSquareRow(listB.reader);
+      readSquareRow(listB.reader);
+      const heard = await Promise.race([
+        a.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(heard).toBe("silent"); // knob off → the join-broadcast stays silent
+
+      await drain(a);
+      a.sendPacket(297); // leave square → stage 11
+      await Bun.sleep(100);
+      const leaveHeard = await Promise.race([
+        b.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(leaveHeard).toBe("silent");
+    } finally {
+      a.close();
+      b?.close();
       harness.stop();
     }
   });

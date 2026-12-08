@@ -8,7 +8,7 @@ import { loadConfig } from "./config.ts";
 import { Store } from "./db.ts";
 import {
   createRoomNotifier,
-  createRosterRefresher,
+  createRosterRefresher, createSquareBroadcaster,
   Dispatcher,
   registerLobbyHandlers,
   registerPostLoginHandlers,
@@ -31,6 +31,10 @@ const notifier = createRoomNotifier(cfg.roomList, peers, log);
 // to the other stage-11 peers on every stage-11 set change; round BB adds
 // ROSTER_GROUP3=push → S→C 240 userid list to the current stage-11 peers.
 const refresher = createRosterRefresher(cfg.lobbyRoster, cfg.rosterGroup3, cfg.config30, peers, log);
+// Square presence (round BY, §13.17): SQUARE_JOIN=push → S→C 330 upsert to the
+// stage-20 peers on entry and S→C 331 [u16 stable idx] on leave/disconnect —
+// the join-broadcast pair the inventory long listed as capture-needed.
+const squareBc = createSquareBroadcaster(cfg.squareJoin, cfg.config30, peers, log);
 
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
@@ -68,13 +72,20 @@ const running = startServer(cfg, store, dispatcher, log, {
     else notifier.membersChanged(room);
   },
   // Round S: stage-11 set changes (arrival/departure/disconnect) → id316.
-  onStageChange: (conn, from, to) => refresher.stageChanged(conn, from, to),
-  onDisconnected: (conn) => refresher.disconnected(conn),
+  // Round BY: stage-20 set changes → square 330/331 (SQUARE_JOIN=push).
+  onStageChange: (conn, from, to) => {
+    refresher.stageChanged(conn, from, to);
+    squareBc.stageChanged(conn, from, to);
+  },
+  onDisconnected: (conn) => {
+    refresher.disconnected(conn);
+    squareBc.disconnected(conn);
+  },
 });
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +
-    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, rosterGroup3=${cfg.rosterGroup3}, config30=${cfg.config30}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
+    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, rosterGroup3=${cfg.rosterGroup3}, config30=${cfg.config30}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, squareJoin=${cfg.squareJoin}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
 );
 if (dispatcher.size > 0) log.info(`registered game handlers: ${dispatcher.describe().join(", ")}`);
 

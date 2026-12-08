@@ -40,12 +40,13 @@ import type {
   RoomQuickJoinMode,
   SquareAutoJoinReplyMode,
   SquareEntryMode,
+  SquareJoinMode,
 } from "./config.ts";
 import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
 import type { Connection } from "./net/connection.ts";
 import type { Room, RoomRegistry } from "./rooms.ts";
 import { writeId85, writeId88, writeId89 } from "./protocol/roomPushes.ts";
-import { writeId24, writeId240, writeId328, writeId72, writeId78 } from "./protocol/roster.ts";
+import { writeId24, writeId240, writeId328, writeId330, writeId331, writeId72, writeId78 } from "./protocol/roster.ts";
 import { writeId73, writeId73Miss } from "./protocol/puserinfo73.ts";
 import { parseJoin76 } from "./protocol/join76.ts";
 import { parseCreate75 } from "./protocol/create75.ts";
@@ -186,6 +187,83 @@ export function createRosterRefresher(
         refresh(null, `${conn.playerName} disconnected`);
         pushGroup3(`${conn.playerName} disconnected`);
       }
+    },
+  };
+}
+
+/**
+ * Square presence broadcast (round BY, §13.17) — the join-broadcast pair the
+ * inventory long listed as capture-needed. Both handlers are evidenced in the
+ * binary's square dispatch (sub_5F0B15):
+ *   enter (stage →20): S→C 330 `[u16 idx, 328-entry]` upsert to the OTHER
+ *     stage-20 peers — handler sub_5F0878 (L436822) reads the u16 and runs the
+ *     SAME sub_5EF80B the 328 loop uses (destroy+rebuild of the slot);
+ *   leave (stage 20 → other, or disconnect): S→C 331 `[u16 idx]` to the
+ *     remaining stage-20 peers — handler sub_5EAE0D (L432408) destroys the
+ *     slot object, refreshes the map and clears the mgr lists.
+ * Slot idxs are stable per occupant (first-free in Connection.squareIdx,
+ * freed on leave) so a peer's cached list stays coherent across churn; the
+ * client only acts while its own square gates are up (this+17244 / this+4311),
+ * which is exactly the stage-20 filter this push applies. The real server's
+ * event timing is still capture-blocked — this ships the evidenced analog,
+ * gated behind SQUARE_JOIN=push (default none), mirroring LOBBY_ROSTER=push.
+ */
+export function createSquareBroadcaster(
+  mode: SquareJoinMode,
+  config30: Config30Mode,
+  peers: Set<Connection>,
+  log: { info(msg: string): void },
+): {
+  stageChanged(conn: Connection, from: number, to: number): void;
+  disconnected(conn: Connection): void;
+} {
+  const occupied = (): Connection[] => [...peers].filter((p) => p.clientStage === 20 && !p.isClosed);
+  const assignIdx = (conn: Connection): number => {
+    const taken = new Set(
+      occupied()
+        .map((p) => p.squareIdx)
+        .filter((i): i is number => i !== null),
+    );
+    let idx = 0;
+    while (taken.has(idx)) idx += 1;
+    conn.squareIdx = idx;
+    return idx;
+  };
+  const broadcastLeave = (conn: Connection, idx: number, why: string): void => {
+    let n = 0;
+    for (const p of occupied()) {
+      if (p === conn) continue;
+      p.sendPacket(331, (w) => writeId331(w, idx));
+      p.log.info(`${p.ip} → S→C 331 squareLeave331: idx=${idx} (${why})`);
+      n += 1;
+    }
+    if (n > 0) log.info(`square leave id331 to ${n} stage-20 peer(s) (idx=${idx}): ${why}`);
+  };
+  return {
+    stageChanged(conn, from, to) {
+      if (mode !== "push") return;
+      if (to === 20 && from !== 20) {
+        const idx = assignIdx(conn);
+        const row = { name: conn.playerName, sessionId: conn.playerSessionId, squareIdx: idx };
+        let n = 0;
+        for (const p of occupied()) {
+          if (p === conn) continue;
+          p.sendPacket(330, (w) => writeId330(w, row, config30 === "on"));
+          p.log.info(`${p.ip} → S→C 330 squareJoin330: idx=${idx} name=${conn.playerName}`);
+          n += 1;
+        }
+        if (n > 0) log.info(`square join id330 to ${n} stage-20 peer(s) (idx=${idx}): ${conn.playerName} entered stage 20`);
+      } else if (from === 20 && to !== 20) {
+        const idx = conn.squareIdx;
+        conn.squareIdx = null;
+        if (idx !== null) broadcastLeave(conn, idx, `${conn.playerName} left stage 20 → ${to}`);
+      }
+    },
+    disconnected(conn) {
+      if (mode !== "push" || conn.clientStage !== 20) return;
+      const idx = conn.squareIdx;
+      conn.squareIdx = null;
+      if (idx !== null) broadcastLeave(conn, idx, `${conn.playerName} disconnected`);
     },
   };
 }
@@ -840,12 +918,15 @@ export function registerLobbyHandlers(
     // Round Z (§13.17): the evidenced square flow — after its arrival the
     // client's sub_5F08BF waits for the player list (gate this+17244, set by
     // the stage transition that precedes the 368 send at L195374-195375).
-    // Stage-20 occupants only (mirror of the lobby roster's stage-11 filter);
-    // join-broadcast to players already in the square is capture-needed.
+    // Stage-20 occupants only (mirror of the lobby roster's stage-11 filter).
+    // Round BY: the join-broadcast half ships as S→C 330/331 behind
+    // SQUARE_JOIN=push (createSquareBroadcaster, fired by this very
+    // setClientStage via onStageChange); this 328 then hands the newcomer the
+    // current set with each occupant's stable squareIdx.
     if (squareEntry === "id100") {
       const entries = [...peers]
         .filter((p) => p.clientStage === 20)
-        .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId }));
+        .map((p) => ({ name: p.playerName, sessionId: p.playerSessionId, squareIdx: p.squareIdx ?? undefined }));
       conn.sendPacket(328, (w) => writeId328(w, entries, config30 === "on"));
       conn.log.info(`${conn.ip} → S→C 328 squareList328: count=${entries.length} (sendSeed=${conn.sendSeed})`);
     }

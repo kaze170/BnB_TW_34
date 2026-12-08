@@ -253,10 +253,13 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay CLOSED round R —
    mapped (exact builder shapes, all CSquareStage methods, no client pending
    flags) and absorbed gate [20]; the 391 reply resolves to S→C 375/376 [u8]
    behind SQUARE_AUTOJOIN_REPLY (id-selection capture-blocked); S→C 350→C→S380
-   and S→C 354→C→S 382 response pairs pinned. Still open: join-broadcast to
-   existing square occupants (capture-needed, asserted silent — the square runs
-   on its own server per the S→C 373 connect directive), square
-   objects/positions and the S→C 350/354 push triggers.
+   and S→C 354→C→S 382 response pairs pinned. Round BY (cont) RESOLVED the
+   join-broadcast: S→C 330 `[u16 idx, 328-entry]` (handler sub_5F0878 — the
+   same sub_5EF80B upsert the 328 loop uses) + S→C 331 `[u16 idx]`
+   (sub_5EAE0D slot destroy) ship behind SQUARE_JOIN=push with stable
+   Connection.squareIdx slot assignment; the real server's event timing
+   stays capture-blocked (square own-server per S→C 373). Still open:
+   square objects/positions and the S→C 350/354 push triggers.
 
 Round BU — census site re-audit (strict CSendPacket ctor sweep)
 ===============================================================

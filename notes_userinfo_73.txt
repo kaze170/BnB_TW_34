@@ -145,6 +145,6 @@ H. CONFIG READERS behind config(4)/config(7) — round BX
   a149/a150 parse gates — lines 51/52/62).
 - Knob feasibility: NONE — these are the CLIENT's init.xml settings
   read locally for display routing; the server's id73 payload is
-  unchanged either way, so no server knob is warranted (the 30-row
+  unchanged either way, so no server knob is warranted (the 31-row
   table stays as-is). Evidence = binary only; the distribution's
   init.xml is external (same blockage class as bit5, PROTOCOL 7.4).

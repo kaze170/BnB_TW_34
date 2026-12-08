@@ -55,6 +55,9 @@ export interface RosterEntry {
   name: string;
   /** Server-minted player id (Connection.playerSessionId) — namespace of its own. */
   sessionId: number;
+  /** Stable square slot idx (round BY) — emitted by the 328/330 rows; falls
+   *  back to the array position when absent (fresh sequential lists). */
+  squareIdx?: number;
 }
 
 /** One UserSimpleInfo record (sub_4C4D20 read order, lobby context).
@@ -105,9 +108,11 @@ export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[], cf
   w.u16(entries.length);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    w.u16(i); // idx — square slot (sub_5F08A0 → sub_50D35D lookup; the caller
-    // guards `!= nullptr` at L436087 — an absent slot skips the stale-row
-    // removal, so sequential server idx 0..n-1 is always safe)
+    w.u16(entry.squareIdx ?? i); // idx — square slot (sub_5F08A0 → sub_50D35D
+    // lookup; the caller guards `!= nullptr` at L436087 — an absent slot skips
+    // the stale-row removal, so sequential server idx 0..n-1 is always safe).
+    // Round BY: SQUARE_JOIN=push tracks stable per-occupant idxs (first-free,
+    // freed on leave) so the 330 upserts and 331 destroys stay coherent.
     w.u32(entry.sessionId); // v5 → CUser+32 (sub_4C42FB stores it)
     writeUserSimpleInfo(w, entry, cfg30);
     // config(13) [str, u32] omitted — absent key → 0 (same caveat as config(30))
@@ -127,6 +132,42 @@ export function writeId328(w: PayloadWriter, entries: readonly RosterEntry[], cf
     w.u8(0); // n3 = 0 → no (u32 × 3) triples
     // config(1) off — u8 [str] omitted
   }
+}
+
+/** S→C 330 — square presence upsert (round BY, §13.17): ONE 328 entry with
+ * its leading `u16 idx`, no count. Handler sub_5F0878 (L436822) reads the u16
+ * and calls the SAME sub_5EF80B the 328 loop uses — destroy+rebuild upsert of
+ * the slot (join/refresh semantics); gated by the square-stage flag
+ * `this+17244`, same as 328. */
+export function writeId330(w: PayloadWriter, entry: RosterEntry, cfg30 = false): void {
+  const idx = entry.squareIdx ?? 0;
+  w.u16(idx);
+  w.u32(entry.sessionId); // v5 → CUser+32 (sub_4C42FB stores it)
+  writeUserSimpleInfo(w, entry, cfg30);
+  // config(13) [str, u32] omitted — absent key → 0 (same caveat as config(30))
+  w.u8(0); // v46 — 6-bit mask
+  w.u8(0); // v43 — 5-bit mask
+  w.u16(0); // v40 — square grid x (÷40 → cell)
+  w.u16(0); // v41 — square grid y
+  w.u8(0); // Block — facing bits
+  w.u16(0); // v11 = 0 → no trailing u32 (v45)
+  // CSlotAccessoryPacket::possible_ctor_or_dtor (0x43801F): prelude + three zero-count lists
+  w.u16(0); // discarded prelude
+  w.u8(0); // n1 = 0 → no (u8, u16) pairs
+  w.u8(0); // n2 = 0 → no (u32 × 3) triples
+  w.u8(0);
+  w.u8(0);
+  w.u32(0);
+  w.u8(0); // n3 = 0 → no (u32 × 3) triples
+  // config(1) off — u8 [str] omitted
+}
+
+/** S→C 331 — square presence removal (round BY, §13.17): `[u16 idx]` only.
+ * Handler sub_5EAE0D (L432408) looks the slot up (sub_50D35D), destroys the
+ * object, refreshes the map, removes the id from mgr lists and clears the
+ * selection when it matched; gated by the square-map flag `this+4311`. */
+export function writeId331(w: PayloadWriter, idx: number): void {
+  w.u16(idx);
 }
 
 /** S→C 24 — invite push to the target (§13.4, flag0 channels: no extra bytes). */
