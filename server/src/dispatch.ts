@@ -1197,6 +1197,20 @@ export function registerLobbyHandlers(
     const name = r.str();
     return `key=${key} name=${name}`;
   }, true, "instanceName22");
+  // 20 = chat-context pair `[str, str]` — single site sub_4CF61D L184627
+  // (AD0 ×2: stored field-string at chat+10068, then the input Src), called
+  // only from CChatStage::sub_4D0121 L185025/185044 — the chat family's
+  // VT+184 override (CChattingStage/CSessionStage +9 inherit it; every
+  // other numbered stage defines its own: lobby sub_4EC5C2, game sub_524A9A,
+  // square sub_5F0B15, prepare sub_5053AF, exchange sub_5C80FF). The send
+  // runs behind the receive guard `a2 == 256 && a3 == 13` (a server push
+  // our reference never sends) + local sub_4986EC/sub_4CEF0A field checks;
+  // no pending flag is written, so the absorb is wire-safe. Stage 16 only.
+  registerAbsorb(dispatcher, 20, [16], (r) => {
+    const a = r.str();
+    const b = r.str();
+    return `s1="${a}" s2="${b}"`;
+  }, true, "chatPair20");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
