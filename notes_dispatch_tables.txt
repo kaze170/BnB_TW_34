@@ -254,3 +254,21 @@
   -- resolved round BX: L404096 = def-line entry marker; L404216 = the
      fall-through tail (unhandled ids continue into
      CSessionStage::sub_4D9538). 0 unresolved
+
+######## CPrepareStage::sub_5053AF @0x5053af  (round BZ-cont)
+  # u16 id read at L228920 (sub_722920). Chain (no separate table existed):
+  #   id > 0x105  -> v20 = id - 280   (280-family: 280/285/288/... documented §13)
+  #   id == 261   -> direct
+  #   id - 120    -> v15 family (120/121 stage-code branches, §13.17)
+  #   id == 119   -> sub_4FD63F
+  #   id > 0x70   -> v10 = id - 113 chain:
+  #     113 -> sub_504DBE   114 -> sub_50151A   115 -> sub_5015A8
+  #     116 -> sub_4FCE8B   117 -> sub_4F9BD3   118 -> sub_502D04
+  #   id == 112   -> (else arm)
+  #   id - 94     -> v5 family (94-104 slot-stage answers §13.12)
+  # S->C 115 = prepare session list (leader flags, PROTOCOL §13.20):
+  #   sub_5015A8 @L226069: [10 slots: u8 b, b!=0 -> 3B | b==0 -> u32+USI+3B+u8
+  #   (+config key13 str+u32)], trailer u32,u16,str,u32.
+  # Note: ids 116/117/118 ALSO appear in CExchangeStage's table with
+  # different handlers (sub_5C3D77/sub_5C3072/sub_5C646C) -- same wire id,
+  # stage-routed.

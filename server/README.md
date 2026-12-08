@@ -391,8 +391,14 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   capture-blocked and the push ships the evidenced analog). What stays
   unmapped is square objects/positions and their S→C 350/354 push triggers, the
   stage-code 120/121 branches of the 368 senders,
-  and per-room member kick/owner rules (membership is a plain
-  set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
+  and per-room member kick/owner rules — round BZ-cont
+  resolves these to their evidence limit (PROTOCOL.md §13.20): the
+  leader bit is wire state (bit0x02 of the3-byte session flags in
+  S→C 115/371/328 fills), member ban = C→S 91 `[u32, u8]` (already
+  absorbed) and rename = C→S 94 `[str]` (dual with chat), both
+  leader-gated client-side; only the server's assignment/handling
+  policies remain capture-blocked. Membership stays a plain set
+  server-side (no owner field exists in our model). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
   mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*
   still needs a real-server capture (no room-side type field exists on the wire).
 - **Three-table receive pipeline** (§10 item 5 / §12.2): the client's general →

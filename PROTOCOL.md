@@ -1320,3 +1320,58 @@ absorbed (id stays in the unhandled A-group).
 **Tests**: none needed (no flow reaches it); the id7 lobby-side channel
 directive remains unpushed (capture-verified field values still required —
 §13 family note above).
+
+### 13.20 Room leader bit, member ban, rename (kick/owner)
+
+Round BZ-cont resolves the "per-room member kick/owner rules" gap to its
+evidence limit — the wire contract is complete; only the reference
+server's policies stay capture-blocked.
+
+- **Leader/owner is on the wire** as **bit `0x02` of a 3-byte session-flags
+  record**: `[u8 flags (bit0x02 = leader), u8 low6 (value & 0x3F), u8 low5
+  (value & 0x1F)]`. The record is written per session by
+  `sub_62C449` (L493310 → `sub_62AECD` → `sub_62A945`, stored in the
+  492-byte session record at `obj+118` via the `record+8` blob) and read
+  back by `sub_62AF5A` (L493443, 3-byte decode) / `sub_62C4FF` (L493339).
+  The **leader check** is `sub_62C6C5` (L493472): iterate the session
+  list (`sub_66249E(dword_8D1810)`), true iff any record's flags byte has
+  `bit0x02`. The bit is cleared on vacate (`flags &= ~0x02`, L494044).
+- **Wire carriers of the flags** (all fill the same record):
+  - **S→C 115** — prepare-stage session list, handler `sub_5015A8`
+    (L226069; routed by `CPrepareStage::sub_5053AF`'s `u16 id − 113`
+    chain). Mode-gated (`sub_62136D() ∨ sub_6214C9() ∨ sub_6214D7()`),
+    clears then fills **exactly 10 slots**: each slot starts with a `u8`
+    branch — `≠0` → `[3B flags]` only; `==0` → `[u32 sessionId,
+    UserSimpleInfo (sub_4C42FB), 3B flags, u8]` + a **config-key-13
+    tail** (`str, u32` → `CUser+66/+72`, `sub_6550AD(13)` gate,
+    L226157-64) + per-entry `VT+380` / `sub_4DA3F1(this, i, flags1&0x3F,
+    flags2&0x1F, …)` UI notify. Trailer (always): `u32, u16, str, u32`
+    → `sub_62A67A` / `sub_62B5F6` / `sub_62C8AD` + a name-prefix check.
+    **The reference server never sends 115** (absorb-only; the client's
+    session list stays empty → every leader check fails closed).
+  - **S→C 371** — game-stage fill, handler `sub_51C680` (L251766),
+    read order `u8, u8≠0, 3B, u32, 3B, u8, u32, u16` (notes table row);
+    also `sub_501DF4` (L226451) and `sub_51F7AE` (L254192) siblings with
+    the same `3B` pattern, plus the square row parser `sub_5EF80B`
+    (L436132 — the S→C 328 entry calls `sub_62C449` with its own flags).
+- **Member ban/kick = C→S 91** `[u32 slotKey, u8]` (§13.12; already
+  absorbed `slotStage91 [12,16,18]`). Client action path:
+  `CChattingStage::sub_4D6F47` (L190723) action `case 26` — local
+  **leader gate** `sub_62C6C5 == 0` → `RoomLeaderOnly` box; member-list
+  name match (`_mbsicmp`) → `NotSameRoom` / `CantBanSelf` checks →
+  `SureToBan` confirm → `sub_4D69C8` (L190441) sends `91`
+  (`u32 = sub_62A5DF(slotKey)`, `u8 = sub_62B409()`); second sender
+  `sub_5031B5` (L227419). The `BannedByLeader` strings (L189923,
+  L221963) are the corresponding receive-side boxes.
+- **Room rename = C→S 94** `[str]` (dual-purpose with chat/emote text —
+  the absorb `[str]` covers both): action `case 27` in the same router —
+  leader gate, `InvalidRoomName` (empty), `CurseWarnMsg` ×2 (curse
+  filters `sub_64F450`/`sub_64F487`), 22-char limit (`> 0x16`), then
+  `ctor 94 → sub_720AD0(str) → sub_661042` (L191182-85).
+- **Still capture-blocked** (server policy, invisible in the client
+  binary): how the reference server assigns `bit0x02` (room creator on
+  create? first join?), how it handles C→S 91 (member removal + which
+  broadcast — the `88 mask 0x004` member-change push already covers the
+  membership delta), and whether it answers a rename 94 with any echo.
+  Note S→C 15 (§13 table) is a *different* kick — server→client
+  disconnect, not a member removal.
