@@ -51,6 +51,7 @@ registerLobbyHandlers(dispatcher, {
   lobbyState: cfg.lobbyState,
   roomInvite: cfg.roomInvite,
   squareEntry: cfg.squareEntry,
+  squareAutoJoinReply: cfg.squareAutoJoinReply,
   peers,
   rooms,
   notifier,

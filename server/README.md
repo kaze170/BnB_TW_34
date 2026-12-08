@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 197 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (29 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup)
+npm test                    # bun test — 204 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (30 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + square C→S family 366/373–380/382 absorbs + auto-join reply knob + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -53,6 +53,7 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
 | `ROOM_INVITE` | `none` | C→S 21 invite relay (PROTOCOL.md §13.4/§13.13): `none` = absorb + log only (round P); `relay` = forward to the connection whose minted `playerName` matches, delivering S→C 24 `[u16 room.slot, u32 room.sessionId, str inviterName, str room.password]` (flag0 shape; inviter's room via `RoomRegistry.findByMember`) to the target — unknown name / self-target / inviter roomless → warn, no push (no evidenced ack either) |
 | `CHANNEL_TABLE` | `none` | channel-table push (PROTOCOL.md §13.15, round W): `none` = no push; `id79` = S→C 79 `[u32 echo=0, u8 1, stream]` between the id51 recipe and id4 — the only window the client accepts (stage+97 latch set at id4; echo must equal its local `channel2_???.ssd` checksum, 0 on a fresh install) — applied via `sub_65D2A1` into `CChannelCache` and written back to the local file; `id10` = S→C 10 `[u8 1, stream]` right after id4 — ungated, same stream minus the echo. Stream = one row (`Channel`, twelve fields 0, LE layout in §13.15); content policy is static (row semantics need a capture) |
 | `SQUARE_ENTRY` | `none` | square entry (PROTOCOL.md §13.16, round Y): `none` = no push; `id100` = after the POST_LOGIN block push S→C 100 `[u16 20]` (stage directive — `sub_4DBE0A` ignores any other value) → the client builds `CSquareStage` and answers **C→S 368 `[empty]`**, absorbed as `squareArrival368` (ungated, strict; vacates room membership like `lobbyArrival78` and sets `clientStage = 20`). Combine with POST_LOGIN: `none`+`id100` = login → square, `id13`+`id100` = lobby → square. **On the 368 arrival the server answers S→C 328 square player list** (stage-20 occupants, §13.17) and absorbs the **C→S 367** ack (gate `[20]`). Square objects/positions, join-broadcast to existing occupants, and the stage-code 120/121 368 paths stay capture-needed |
+| `SQUARE_AUTOJOIN_REPLY` | `none` | C→S 391 auto-join answer (PROTOCOL.md §13.16, round BY): `none` = absorb-only (unchanged); `375`/`376` = reply S→C `<id> [u8 0]`, the two evidenced results (both clear the client's pending flag `this+3053`; code0 → `NoEmptySlot` / `CantFindEmptyRoom` box). The reference server has no square room model, so only the code-0 failure form applies; which box the real TW server picks for a given state is capture-blocked |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout; must be ≥ 0 |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
 | `DB_PATH` | `data/bnb.sqlite` | SQLite file (accounts scaffold + login attempts) |
@@ -68,7 +69,7 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   masked payload primitives.
 - **config validation** (`config.test.ts`, rounds X/Y): the full 29-knob default
   object, every enum/range/integer rejection path with its exact error message,
-  valid edge values (`CHANNEL_TABLE=id79|id10`, `SQUARE_ENTRY=id100`,
+  valid edge values (`CHANNEL_TABLE=id79|id10`, `SQUARE_ENTRY=id100`, `SQUARE_AUTOJOIN_REPLY=375|376`,
   `SEND_ID67` variants, `ROW=15`, timeout 0), empty-string fallbacks, and a
   KNOB_KEYS ↔ README-table 1:1 guard.
 - **full handshake** (`handshake.test.ts`): a client simulator that parses the greeting the
@@ -160,12 +161,14 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   only 77 builder is the quick-join family, so **any mode** now quick-joins when
   `ROOM_QUICKJOIN≠none` (previously only 8/2 — flag61 modes fell into the legacy
   leave). Square's counterpart **C→S 391 `[u8 mode]`** (`sub_5E9A2E`, same
-  registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated — the
-  tracker never reaches stage 20; reply not evidenced).
+  registry byte, once-flag) is absorbed as `squareAutoJoin391` (ungated,
+  settled round M); its reply resolves round BY = **S→C 375/376 `[u8]`**
+  behind `SQUARE_AUTOJOIN_REPLY` (default none).
 - **census-gap triage + two more absorbs** (round N): diffing
   [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 206 after round Q's ids 2–63 backfill) against the
-  dispatcher found 146 unhandled ids at round N (154 against today's
-  206-id census + 52 registered) — characterized in
+  dispatcher found 146 unhandled ids at round N (145 against today's
+  206-id census + 61 registered — the9 square-family absorbs of round BY)
+  — characterized in
   [`notes_census_gaps.txt`](../notes_census_gaps.txt). Two fire inside mapped
   flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
   prelude `sub_4DE3F0` sends before every type-1 66 session click) and the
@@ -360,9 +363,15 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   the **S→C 100** stage push now ships behind `SQUARE_ENTRY` (round Y, §13.16 —
   S→C 78 ships behind `LOBBY_STATE=id78`, round T, and S→C 79/10 behind
   `CHANNEL_TABLE`, round W); the square *player list* ships behind the
-  same knob (round Z, §13.17). What stays unmapped is square objects and
-  the 366/373–380/382 family, the join-broadcast to existing square
-  occupants, and the stage-code 120/121 branches of the 368 senders,
+  same knob (round Z, §13.17). Round BY maps and absorbs the **366/373–380/382
+  C→S family** (all stage `[20]`, exact builder shapes; 380/382 are the client's
+  answers to S→C 350/354, 366 = square-ready, 373 = object-sync counts) and
+  resolves the **391 reply** = S→C 375/376 `[u8]` behind `SQUARE_AUTOJOIN_REPLY`
+  (which failure box the real server picks is capture-blocked). What stays
+  unmapped is square objects/positions and their S→C 350/354 push triggers, the
+  join-broadcast to existing square occupants (the square runs on its own server
+  per the S→C 373 connect directive — `SquareErr*` branches, §13), the
+  stage-code 120/121 branches of the 368 senders,
   and per-room member kick/owner rules (membership is a plain
   set). Round M closed the quick-join mode gap: the flag61 picker enum (0..7) is
   mapped and any mode now quick-joins (§13.11); the mode-as-game-type *filter*

@@ -2,7 +2,9 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 206-id census + 52 registered it is 154).
+(round-N figure; against today's 206-id census + 61 registered it is
+145 — round BY added the9 square-family absorbs 366/373/374/375/376/
+378/379/380/382, all stage [20]).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -86,11 +88,18 @@ B. NOT ABSORBED — triggers our server never sends
     CSpecialTournamentMatchTableElim::sub_48367E commands 0x443/0x444
     (±5 nudge) and 0x445..0x449 = 1093..1097 (row = a2-1093 ∈ 0..4).
     Both are UI-selection announces.
+- Round BY absorbed (stage [20], exact shapes, see PROTOCOL §13.16): 366,
+  373, 374, 375, 376, 378, 379, 380, 382 — formerly inside the 338-367 misc
+  and 258-387 bulk lines below. 377 stays in the bulk: its builders are
+  CInventoryWndStrategyMyInfo (in-match inventory UI, strategy stage) —
+  the settled game-logic-layer class, not square.
 - In-match game logic (left to the game-logic layer):
   109 ×5 (CGOGameBomb/CGOGameBomber GO sync + sub_51A58A/sub_44BDB6/
   sub_452B96 [u16,u8,u8,u16(300),…]), 113-159 bulk (13/21-site families =
   in-game object/animation traffic), 258-387 chat/social/inventory bulk.
-- Unclear, single-site, not reached by mapped flows: 65, 71, 74, 81,
+- Unclear, not reached by mapped flows: 65 (x1), 70 (x3), 74 (x1),
+  81 (x2) — matches PROTOCOL.md L453's still-open set (71 is ABSORBED
+  as userSelect71, see section B above; do not list it here).
   100-C→S already handled, 102 has no build site (S→C-only id).
   (105/106 resolved round BX — section C: 105 = CUserRestrictDlg confirm
   [str,u16 period,u8,str,(u8)] at sub_488713 L127223; 106 = sub_4BB968
@@ -124,9 +133,10 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 154-unhandled remainder (206 census − 52 registered, round-BW
+- the 145-unhandled remainder (206 census − 61 registered, round-BY
   recompute; extraction re-derived round BX from registerAbsorb(dispatcher, id)
-  + dispatcher.register(id multiline) + logOnly(id) = 52 unique) breaks
+  + dispatcher.register(id multiline) + logOnly(id) = 52 unique, +9 square
+  family round BY = 61) breaks
   down by id range as:
     A. login/handshake 0-13 ......... 6  (0, 3, 4, 5, 6, 10)
     B. early misc 14-45 ............ 11  (20, 22, 29, 32, 34-37, 43-45)
@@ -134,7 +144,9 @@ C. OPEN QUESTIONS
     D. room/prepare/slot 75-104 ..... 1  (81 — the rest are registered)
     E. mid 105-200 .................. 42  (105, 106, 109, 113-159 — the
                                           only census ids in this range)
-    F. late 201-400 .................. 89  (258, 272-387 sparse, 392, 394)
+    F. late 201-400 .................. 80  (258, 272-372, 377, 381, 383-387
+                                        sparse, 392, 394; 366/373-376/
+                                        378-380/382 absorbed round BY)
   E/F dominate: in-match, social, square/shop/market traffic our flows
   never trigger. Re-run this diff after any new flow is mapped.
 
@@ -236,9 +248,15 @@ C. ROSTER DEAD-ENDS (round Q hunt; invite 21→24 relay CLOSED round R —
    (square player list, UserSimpleInfo + config13/config1 tails) now ships
    behind SQUARE_ENTRY=id100 on the C→S 368 arrival; C→S 367 is absorbed
    gate [20] and stage 20 IS reachable (C→S 368 + SQUARE_ENTRY; client-side
-   reactions = C→S 64 refetch + bare C→S 367). Still open: join-broadcast to
-   existing square occupants (capture-needed, asserted silent), square
-   objects/positions, and the 366/373–380/382 family.
+   reactions = C→S 64 refetch + bare C→S 367).
+   Round BY RESOLVED (PROTOCOL.md §13.16): the 366/373–380/382 C→S family is
+   mapped (exact builder shapes, all CSquareStage methods, no client pending
+   flags) and absorbed gate [20]; the 391 reply resolves to S→C 375/376 [u8]
+   behind SQUARE_AUTOJOIN_REPLY (id-selection capture-blocked); S→C 350→C→S380
+   and S→C 354→C→S 382 response pairs pinned. Still open: join-broadcast to
+   existing square occupants (capture-needed, asserted silent — the square runs
+   on its own server per the S→C 373 connect directive), square
+   objects/positions and the S→C 350/354 push triggers.
 
 Round BU — census site re-audit (strict CSendPacket ctor sweep)
 ===============================================================

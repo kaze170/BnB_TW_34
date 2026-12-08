@@ -51,6 +51,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     roomInvite: "none",
     channelTable: "none",
     squareEntry: "none",
+    squareAutoJoinReply: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",
@@ -93,6 +94,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     lobbyState: cfg.lobbyState,
     roomInvite: cfg.roomInvite,
     squareEntry: cfg.squareEntry,
+    squareAutoJoinReply: cfg.squareAutoJoinReply,
     peers,
     rooms,
     notifier,
@@ -4008,6 +4010,157 @@ describe("round Z: square player list (§13.17)", () => {
       await Bun.sleep(100);
       expect(lines.some((l) => l.includes("C→S 367 ignored: client stage 1, expected 20"))).toBe(true);
       expect(lines.some((l) => l.includes("squareList367 (empty)"))).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+});
+
+describe("round BY: square C→S family + auto-join reply (§13.16)", () => {
+  function captureLog(): { lines: string[]; log: Logger } {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: {
+        debug: (m) => lines.push(m),
+        info: (m) => lines.push(m),
+        warn: (m) => lines.push(m),
+        error: (m) => lines.push(m),
+      },
+    };
+  }
+
+  async function drain(client: ClientSim, n = 4): Promise<Array<{ id: number; reader: PayloadReader }>> {
+    const out: Array<{ id: number; reader: PayloadReader }> = [];
+    await Bun.sleep(50);
+    while (client.hasQueuedPacket() && out.length < n) out.push(await client.nextPacket());
+    return out;
+  }
+
+  /** Reach stage 20: SQUARE_ENTRY=id100 → drain [100] → C→S 368 arrival. */
+  async function reachSquare(client: ClientSim, lines: string[]): Promise<void> {
+    const entry = await drain(client);
+    expect(entry.map((p) => p.id)).toEqual([100]);
+    client.sendPacket(368);
+    await Bun.sleep(100);
+    expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+    const list = await client.nextPacket();
+    expect(list.id).toBe(328);
+  }
+
+  test("all nine square absorbs parse their exact shapes at stage 20", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      await reachSquare(client, lines);
+      client.sendPacket(366); // bare — square stage init done
+      client.sendPacket(373, (w) => w.u16(7).u8(2).u16(3));
+      client.sendPacket(374, (w) => w.u16(9).u8(1));
+      client.sendPacket(375, (w) => w.u16(3).u8(1).u8(2));
+      client.sendPacket(376, (w) => w.u16(4).u32(0x11223344).u8(5).u8(6));
+      client.sendPacket(378, (w) => w.u16(77));
+      client.sendPacket(379, (w) => w.u16(1).u16(2));
+      client.sendPacket(380, (w) => w.u16(1).u16(2).u8(1));
+      client.sendPacket(382, (w) => w.u8(9).u8(8).u16(2).u8(10).u8(11).u8(12).u8(13));
+      await Bun.sleep(150);
+      expect(lines.some((l) => l.includes("C→S 366 squareReady366 (empty"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareObjSync373: state=7 countA=2 countB=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareRateAction374: state=9 count=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareEnter375: state=3 a=1 b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareBomber376: state=4 key=287454020 a=5 b=6"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareNotify378: v=77"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareRequest379: a=1 b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("squarePlayPrompt380: state=1 target=2 code=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareObjList382: a=9 b=8 n=2 rows=[10/11 12/13]"))).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("malformed square family payloads warn and are skipped", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      await reachSquare(client, lines);
+      client.sendPacket(373, (w) => w.u16(7).u8(2)); // missing countB
+      client.sendPacket(382, (w) => w.u8(9).u8(8).u16(2).u8(10).u8(11)); // short rows
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("squareObjSync373: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareObjList382: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareObjSync373: state="))).toBe(false);
+      expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("gate [20]: family ids drop outside the square with the expected-stage warn", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(366);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 366 ignored: client stage 1, expected 20"))).toBe(true);
+      expect(lines.some((l) => l.includes("squareReady366"))).toBe(false);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_AUTOJOIN_REPLY=376 answers 391 with S→C 376 [u8 0]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100", squareAutoJoinReply: "376" }, log);
+    try {
+      await reachSquare(client, lines);
+      client.sendPacket(391, (w) => w.u8(5));
+      await Bun.sleep(100);
+      const reply = await client.nextPacket();
+      expect(reply.id).toBe(376);
+      expect(reply.reader.u8()).toBe(0);
+      expect(reply.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("→ S→C 376 squareAutoJoinResult: code=0"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_AUTOJOIN_REPLY=375 answers 391 with S→C 375 [u8 0]", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100", squareAutoJoinReply: "375" }, log);
+    try {
+      await reachSquare(client, lines);
+      client.sendPacket(391, (w) => w.u8(2));
+      await Bun.sleep(100);
+      const reply = await client.nextPacket();
+      expect(reply.id).toBe(375);
+      expect(reply.reader.u8()).toBe(0);
+      expect(reply.reader.remaining).toBe(0);
+      expect(lines.some((l) => l.includes("→ S→C 375 squareAutoJoinResult: code=0"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("SQUARE_AUTOJOIN_REPLY=none (default): 391 stays absorb-only", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      await reachSquare(client, lines);
+      client.sendPacket(391, (w) => w.u8(5));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 391 squareAutoJoin391: mode=5"))).toBe(true);
+      const back = await Promise.race([
+        client.nextPacket().then((p) => p.id),
+        Bun.sleep(150).then(() => "silent"),
+      ]);
+      expect(back).toBe("silent");
     } finally {
       client.close();
       harness.stop();

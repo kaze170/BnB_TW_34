@@ -67,7 +67,10 @@ E. OPEN
 - mode as a game-type FILTER: the mapped wire model has no room-side
   game-type field (create75's "modes" = per-record state run with the
   12-substitution, NOT this enum) → a real filter needs a capture.
-- What the real server answers square's 391 (pending flag ⇒ some reply).
+- What the real server answers square's 391 — RESOLVED round BY: S→C 375/376
+  [u8] (both clear the pending flag this+3053; 375 code0 → NoEmptySlot box,
+  376 code0 → CantFindEmptyRoom box) behind SQUARE_AUTOJOIN_REPLY; which id
+  the real server picks per state stays capture-blocked.
 - CPlayGameDlg/other square ids nearby — RESOLVED round BX: 392
   (square play-map object action [u16 objectId, u8], CSquarePlayMap
   tick) and 394 (selection announce [u16]: cmd 6012 → 0xFFFF clear,

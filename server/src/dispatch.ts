@@ -38,6 +38,7 @@ import type {
   RoomLeaveMode,
   RoomListMode,
   RoomQuickJoinMode,
+  SquareAutoJoinReplyMode,
   SquareEntryMode,
 } from "./config.ts";
 import { PayloadError, type PayloadReader } from "./protocol/primitives.ts";
@@ -381,6 +382,13 @@ export function registerLobbyHandlers(
      * `none` = no list push (default —368 still absorbed).
      */
     squareEntry: SquareEntryMode;
+    /**
+     * C→S 391 auto-join answer (round BY, §13.16) — `none` (default) keeps the
+     * absorb-only behavior; `375`/`376` reply S→C <id> [u8 0], the two evidenced
+     * result packets (both clear the client's pending flag this+3053; code0 →
+     * NoEmptySlot / CantFindEmptyRoom box).
+     */
+    squareAutoJoinReply: SquareAutoJoinReplyMode;
     /** All accepted connections — roster source (stage-11 peers) + invite targets. */
     peers: Set<Connection>;
     /** Server-side room state (§13.7) — one registry per harness/server. */
@@ -408,6 +416,7 @@ export function registerLobbyHandlers(
     lobbyState,
     roomInvite,
     squareEntry,
+    squareAutoJoinReply,
     peers,
     rooms,
     notifier,
@@ -758,15 +767,24 @@ export function registerLobbyHandlers(
   // autojoin-type registry byte as77's flag61 mode (dword_8D1ACC+340, 0..7).
   // Senders: CSquareStage button6001 (sub_5ED03F L434226) and the type
   // picker's item-activate at stage 20 (sub_4952E4 L136669) — both funnel
-  // through sub_5E9A2E (once-flag this+3053). Reply NOT evidenced (the
-  // pending flag suggests one, but no capture pins it) → absorb-only.
-  // Ungated: the tracker never reaches stage 20 (no square-entry packet is
-  // mapped), so a [20] scope would drop every real sender.
+  // through sub_5E9A2E (once-flag this+3053). Reply resolved round BY: the
+  // pending flag is cleared by S→C 375/376 (handlers sub_5ECE69/sub_5ECF54
+  // zero this+3053 before reading their u8) — 375 code0 → "NoEmptySlot",
+  // 376 code0 → "CantFindEmptyRoom"; which failure the real TW server picks
+  // is capture-blocked, so the answer ships behind SQUARE_AUTOJOIN_REPLY
+  // (default none = absorb-only, unchanged behavior).
+  // Ungated (settled round M): the senders are stage-20 UI, but the absorb
+  // predates the square-entry mapping and stays scope-free.
   dispatcher.register(391, "squareAutoJoin391", (conn, reader) => {
     try {
       const mode = reader.u8();
       if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
       conn.log.info(`${conn.ip} C→S 391 squareAutoJoin391: mode=${mode}`);
+      if (squareAutoJoinReply !== "none") {
+        const replyId = Number(squareAutoJoinReply);
+        conn.sendPacket(replyId, (w) => w.u8(0));
+        conn.log.info(`${conn.ip} → S→C ${replyId} squareAutoJoinResult: code=0 (SQUARE_AUTOJOIN_REPLY=${squareAutoJoinReply})`);
+      }
     } catch (e) {
       if (e instanceof PayloadError) {
         conn.log.warn(`${conn.ip} C→S 391 squareAutoJoin391: malformed (${e.message})`);
@@ -842,6 +860,140 @@ export function registerLobbyHandlers(
       return;
     }
     conn.log.info(`${conn.ip} C→S 367 squareList367 (empty)`);
+  }, [20]);
+
+  // Round BY: the rest of the square C→S family (§13.16) — every sender is a
+  // CSquareStage method (0x5E8..0x5EF region), so each is stage-gated [20]
+  // like 367. None of them arms a client-side pending flag (374's 3054/3055
+  // pair is a 1.5 s rate-limit latch cleared on send; 379 shows the
+  // "SquareOtherRequesting" box instead of sending while 3053/3930 are
+  // latched), so absorb-with-parse is wire-safe. Shapes are the exact
+  // builder write sequences (A40=u8, A60=u16, A80=u32).
+  dispatcher.register(366, "squareReady366", (conn, reader) => {
+    if (reader.remaining !== 0) {
+      conn.log.warn(`${conn.ip} C→S 366 squareReady366: malformed (trailing ${reader.remaining} byte(s))`);
+      return;
+    }
+    conn.log.info(`${conn.ip} C→S 366 squareReady366 (empty — square stage init done, sub_5EE8B4)`);
+  }, [20]);
+  dispatcher.register(373, "squareObjSync373", (conn, reader) => {
+    try {
+      const state = reader.u16();
+      const countA = reader.u8();
+      const countB = reader.u16();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 373 squareObjSync373: state=${state} countA=${countA} countB=${countB}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 373 squareObjSync373: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(374, "squareRateAction374", (conn, reader) => {
+    try {
+      const state = reader.u16();
+      const count = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 374 squareRateAction374: state=${state} count=${count}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 374 squareRateAction374: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(375, "squareEnter375", (conn, reader) => {
+    try {
+      const state = reader.u16();
+      const a = reader.u8();
+      const b = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 375 squareEnter375: state=${state} a=${a} b=${b}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 375 squareEnter375: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(376, "squareBomber376", (conn, reader) => {
+    try {
+      const state = reader.u16();
+      const key = reader.u32();
+      const a = reader.u8();
+      const b = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 376 squareBomber376: state=${state} key=${key} a=${a} b=${b}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 376 squareBomber376: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(378, "squareNotify378", (conn, reader) => {
+    try {
+      const v = reader.u16();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 378 squareNotify378: v=${v} (client-side gated by config bitmask key1, sub_655057(1))`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 378 squareNotify378: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(379, "squareRequest379", (conn, reader) => {
+    try {
+      const a = reader.u16();
+      const b = reader.u16();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 379 squareRequest379: a=${a} b=${b}`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 379 squareRequest379: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(380, "squarePlayPrompt380", (conn, reader) => {
+    try {
+      const state = reader.u16();
+      const target = reader.u16();
+      const code = reader.u8();
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 380 squarePlayPrompt380: state=${state} target=${target} code=${code} (reply to S→C 350)`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 380 squarePlayPrompt380: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
+  }, [20]);
+  dispatcher.register(382, "squareObjList382", (conn, reader) => {
+    try {
+      const a = reader.u8();
+      const b = reader.u8();
+      const n = reader.u16();
+      const rows: string[] = [];
+      for (let i = 0; i < n; i++) rows.push(`${reader.u8()}/${reader.u8()}`);
+      if (reader.remaining !== 0) throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
+      conn.log.info(`${conn.ip} C→S 382 squareObjList382: a=${a} b=${b} n=${n} rows=[${rows.join(" ")}] (reply to S→C 354)`);
+    } catch (e) {
+      if (e instanceof PayloadError) {
+        conn.log.warn(`${conn.ip} C→S 382 squareObjList382: malformed (${e.message})`);
+        return;
+      }
+      throw e;
+    }
   }, [20]);
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in

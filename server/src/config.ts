@@ -145,6 +145,18 @@
  *                                 squareArrival368, tracker → stage 20); the
  *                                 arrival then pulls S→C 328 square player list
  *                                 (stage-20 occupants) and C→S 367 acks it
+ *   SQUARE_AUTOJOIN_REPLY none | 375 | 376        (default none — PROTOCOL.md §13.16)
+ *                        none   → C→S 391 stays absorb-only (no reply; the client's
+ *                                 auto-join flag stays latched until stage re-init)
+ *                        375/376 → answer C→S 391 with S→C <id> [u8 0] — the two
+ *                                 evidenced auto-join results (round BY: both clear
+ *                                 the client's pending flag this+3053; 375 code0 →
+ *                                 "NoEmptySlot" box, 376 code0 → "CantFindEmptyRoom"
+ *                                 box; code ≠0 → sub_62A854/62A868 + vt+296 enter).
+ *                                 The reference server has no square room model, so
+ *                                 only the code-0 failure forms apply; which of the
+ *                                 two failure boxes the real TW server picks for a
+ *                                 given state is capture-blocked.
  *   ID0_TIMEOUT_MS      ms to wait for the first C→S id0 (default 10000,0 = no timeout)
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
@@ -244,6 +256,7 @@ export type ChannelTableMode = "none" | "id79" | "id10";
  * builds CSquareStage and the client replies C→S 368 [empty].
  */
 export type SquareEntryMode = "none" | "id100";
+export type SquareAutoJoinReplyMode = "none" | "375" | "376";
 
 export interface ServerConfig {
   host: string;
@@ -271,6 +284,7 @@ export interface ServerConfig {
   roomInvite: RoomInviteMode;
   channelTable: ChannelTableMode;
   squareEntry: SquareEntryMode;
+  squareAutoJoinReply: SquareAutoJoinReplyMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -366,6 +380,10 @@ export function loadConfig(): ServerConfig {
   if (squareEntry !== "none" && squareEntry !== "id100") {
     throw new Error("SQUARE_ENTRY must be none|id100");
   }
+  const squareAutoJoinReply = envStr("SQUARE_AUTOJOIN_REPLY", "none");
+  if (squareAutoJoinReply !== "none" && squareAutoJoinReply !== "375" && squareAutoJoinReply !== "376") {
+    throw new Error("SQUARE_AUTOJOIN_REPLY must be none|375|376");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -396,6 +414,7 @@ export function loadConfig(): ServerConfig {
     roomInvite: roomInvite as RoomInviteMode,
     channelTable: channelTable as ChannelTableMode,
     squareEntry: squareEntry as SquareEntryMode,
+    squareAutoJoinReply: squareAutoJoinReply as SquareAutoJoinReplyMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),
