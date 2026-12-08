@@ -60,7 +60,11 @@ B. NOT ABSORBED — triggers our server never sends
   CORRECTION: sub_720A40 is the u8 writer (66's type/idx bytes prove it;
   the earlier [u32] claim mis-derived it from the VT slot) — 71 is now
   ABSORBED as userSelect71 (round P), 70 stays documented-only (its trigger
-  is an S→C chat push we don't send).
+  is an S→C chat push we don't send). Round BZ-cont re-verified 70's shape
+  at all three sites (L185127/L186326/L186416): each = ctor → A40(u8) →
+  AD0(str) → sub_661042 send ⇒ **[u8, str]** — the notes are right; an
+  earlier walk showed u8-only because it stopped at sub_5FDCA3 while 70
+  sends through the sub_661042 rate limiter instead (trap closed).
   72 [u8,u8,u8,count×str] + re-id 16 [u8,count×str] (sub_4C2765 L173288,
   dword_8D1934 instance manager) — chat-instance family.
   74 [u8,u8] (sub_67698A L560413; 4 callers L355867/L362967/L471361/
