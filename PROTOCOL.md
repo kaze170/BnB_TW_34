@@ -1,32 +1,3 @@
-
-### 13.18 Round BZ-cont — quest / profile / login-dialog / chat-config absorbs
-
-The census re-id sweep (round BY-cont, `notes_census_gaps.txt`) plus the
-shape walk surfaced 16 C→S ids whose builders are reachable in flows our
-server already stages. All ship as parse+log absorbs (no pending-flag side
-effects — the builders only write local optimistic state):
-
-| id | shape | sender / stage |
-|---|---|---|
-| 43, 44 | `[u8, u32, u32]` | CQuestWnd quest action (`sub_4B2195` L375246 / `sub_59F41B` L371831) — quest UI over the lobby, `[11]`, pairs with S→C 78 |
-| 65 | `[u8, str, str, u8, str, u8, str, str, u8]` | MyPage form submit (`sub_598BB3` L366744-62), `[11]` |
-| 295 | `[u8, str]` | 65's conditional follow-up (re-id L366759, guard `sub_595A5F(this+50076)`), `[11]` |
-| 68 | `[str]` | MyPage string request — 5 senders (L182085/196565/357938/368766 + re-id L357916), `[11]` |
-| 293 | `[str]` | `sub_58D1EB` L357912 first send of the 293→68→296 sequence, `[11]` |
-| 296 | `[str]` | same sequence's conditional third send (re-id L357921, gated `*(this+3065)==0`), `[11]` |
-| 29 | `[str, str, str]` | CNexonClubDlg (`sub_4BF67A` L113398), `[1]` |
-| 32 | `[u8, str, str, u8, u32]` | CEKeyClientHandler key auth (`sub_5EF629` L406809), `[1]` |
-| 34 | `[u8, str]` | CNewUserWithPTDlg (L163549), `[1]` |
-| 35 | `[str×5, u8, str, str]` | same dialog family (L163790-97), `[1]` |
-| 36 | `[str, str, u8]` | same dialog family (L164196-98), `[1]` |
-| 45 | `[str, str, str, str]` | CFindPasswordDlg (L158229-32), `[1]` |
-| 16 | `[u8 count, count×str]` | chat-config submit — two sites: instance-manager family L173300 (count = v5) and the count=1 DenyAllChatOn save L184831; stage uncertain → ungated |
-| 39 | `[u8]` | CPermissionMan ack (L170082-84); stage uncertain → ungated |
-| 47 | `[u32, u8, str]` | chat-config save's `dword_8D1928` variant (L184825-34, `v14[2540]==1` path; shared tail with 16 writes nothing more — send via `sub_661042` rate limiter); stage uncertain → ungated |
-
-Tests: `round BZ-cont: quest/profile/dialog/chat absorbs` in
-`server/test/handshake.test.ts` (5 tests — parse at the gated stages, the
-login-stage negative, and a strict-tail malformed case).
 # BnB TW (`CA.exe`) Network Protocol — Reverse-Engineering Findings
 
 Source of truth: Hex-Rays decompile `CA.exe.c` (binary `CA.exe`, MSVC, image base `0x400000`).
@@ -708,7 +679,7 @@ Dispatch chain (each level re-reads the id from cursor 0): **`CLobbyStage::sub_4
 | **90** | `sub_4E693D` | `u8 code`; 0 → `u16 slot, u32 sessionId` via strategy vt+52 → **stage 18** (§13.9) | create-variant result (UserRejectCreateSession / DontHaveTMItemCreate / CantCreateRoom / NoEmptySlot) |
 | **100** | CStage fall-through → `sub_4DBE0A` (L195367) | `u16 stage` — only 11 or 20 | **stage directive**: `sub_62F96A(mgr, stage)` then the client replies **C→S 78** (lobby) or **C→S 368** (square — full sender map §13.16) — round G; **round Y ships the `[20]` branch behind `SQUARE_ENTRY=id100`, reply absorbed `squareArrival368`** |
 | **110** | `sub_4F7693` via `CPrepareStagePractice::sub_4F79F4` switch (round BX; siblings `'i'`=105→VT+392, `'l'`=108→VT+376, `'m'`=109→VT+396) | `u8 slot, u16 val` — `sub_62A6DE(mgr, slot)` lookup, then `sub_62A409(mgr, slot, val, 0)` | prepare/practice slot update: if pending `this+2555==8` → cleared to 0, then VT+412(this, `==0`) notify |
-| **12** | CStage `sub_65D0EF` / CGameStage `sub_5E9BA6` (round BX) | `u16 n, n×u8` — CStage: n must equal `this+2` else the rest is ignored; CGameStage: requires a non-empty `dword_8D606C+8` cache, resizes it to n, then loops n; each u8 → `sub_65CFDB(list, idx, v)` | **server-list status push**: the CGameStage path then opens `CSelectServerDlg` (id 120/121 per `sub_621489/621497`) — cancel / invalid index / same server / failed validation → **bare C→S 368**; a validated switch → `sub_4C1124` = **C→S 5** server-switch request `[u8 name-derived, u32 serverKey = sub_65D0AB, u16 when key5 (selection ? sub_663157(dword_8D1790) : 0)]` — also sent from `CSelectServerStage::sub_5D6BFE` (pending `this+5251`, answer id not yet evidenced) |
+| **12** | CStage `sub_65D0EF` / CGameStage `sub_5E9BA6` (round BX) | `u16 n, n×u8` — CStage: n must equal `this+2` else the rest is ignored; CGameStage: requires a non-empty `dword_8D606C+8` cache, resizes it to n, then loops n; each u8 → `sub_65CFDB(list, idx, v)` | **server-list status push**: the CGameStage path then opens `CSelectServerDlg` (id 120/121 per `sub_621489/621497`) — cancel / invalid index / same server / failed validation → **bare C→S 368**; a validated switch → `sub_4C1124` = **C→S 5** server-switch request `[u8 name-derived, u32 serverKey = sub_65D0AB, u16 when key5 (selection ? sub_663157(dword_8D1790) : 0)]` — also sent from `CSelectServerStage::sub_5D6BFE` (pending `this+5251` := 1; **answer = S→C 7** — resolved round BZ-cont, §13.19) |
 | **196** | lobby tail | none | refresh session-name display (`sub_66249E` loop) |
 | **208** | lobby tail | none (per-session status read from session list) | **guild-join result**: status 3 `UserBannedGuild`, 4 `GuildJoinSuccess2`, 5 `GuildWaitEndFail`, 6 `GuildReq7dayExpired`, 98 `GuildAcceptedButLimitOver` boxes (flag61 gate at end) |
 | **239** | `sub_4EA2BC` | none | session-state UI action (`this+30668=1`, panel update `sub_4F3409`) |
@@ -1282,3 +1253,69 @@ All unnamed fields push 0; the id-bearing u32s (row `u32`, +80, +260) carry the 
 **Not pushed / capture-needed**: square objects/positions (grid coords 0,0); accessory contents (all counts 0); the stage-code 120/121 368 branches; the *real* timing of the join-broadcast (the pair itself ships behind `SQUARE_JOIN=push`, round BY — S→C 330 upsert / S→C 331 `[u16 idx]`, asserted silent at the default). `S→C 366` (item drop) and 373–380/382 (square-stage family) are server-side pushes our flows never trigger (the C→S halves are absorbed, §13.16).
 
 **Tests** (`handshake.test.ts`, round Z): full flow byte-exact `100 → 368 → 328` with every row field asserted against the `sub_5EF80B`/`CSlotAccessoryPacket::possible_ctor_or_dtor` (0x43801F) read order + `C→S 367` ack; second arrival lists both stage-20 occupants (count=2, distinct sids, first client silent under the default knobs); knob-off absorbs 368 without a list while 367 stays accepted; 367 gate proof (`client stage 1, expected 20`). **Round BY adds** the `SQUARE_JOIN=push` describe: byte-exact 330 upsert to the first occupant on a second arrival (stable idx 1), 331 `[u16 0]` on a leave (C→S 297 → stage 11) and on a disconnect, and default-none silence for both directions.
+### 13.18 Round BZ-cont — quest / profile / login-dialog / chat-config absorbs
+
+The census re-id sweep (round BY-cont, `notes_census_gaps.txt`) plus the
+shape walk surfaced 16 C→S ids whose builders are reachable in flows our
+server already stages. All ship as parse+log absorbs (no pending-flag side
+effects — the builders only write local optimistic state):
+
+| id | shape | sender / stage |
+|---|---|---|
+| 43, 44 | `[u8, u32, u32]` | CQuestWnd quest action (`sub_4B2195` L375246 / `sub_59F41B` L371831) — quest UI over the lobby, `[11]`, pairs with S→C 78 |
+| 65 | `[u8, str, str, u8, str, u8, str, str, u8]` | MyPage form submit (`sub_598BB3` L366744-62), `[11]` |
+| 295 | `[u8, str]` | 65's conditional follow-up (re-id L366759, guard `sub_595A5F(this+50076)`), `[11]` |
+| 68 | `[str]` | MyPage string request — 5 senders (L182085/196565/357938/368766 + re-id L357916), `[11]` |
+| 293 | `[str]` | `sub_58D1EB` L357912 first send of the 293→68→296 sequence, `[11]` |
+| 296 | `[str]` | same sequence's conditional third send (re-id L357921, gated `*(this+3065)==0`), `[11]` |
+| 29 | `[str, str, str]` | CNexonClubDlg (`sub_4BF67A` L113398), `[1]` |
+| 32 | `[u8, str, str, u8, u32]` | CEKeyClientHandler key auth (`sub_5EF629` L406809), `[1]` |
+| 34 | `[u8, str]` | CNewUserWithPTDlg (L163549), `[1]` |
+| 35 | `[str×5, u8, str, str]` | same dialog family (L163790-97), `[1]` |
+| 36 | `[str, str, u8]` | same dialog family (L164196-98), `[1]` |
+| 45 | `[str, str, str, str]` | CFindPasswordDlg (L158229-32), `[1]` |
+| 16 | `[u8 count, count×str]` | chat-config submit — two sites: instance-manager family L173300 (count = v5) and the count=1 DenyAllChatOn save L184831; stage uncertain → ungated |
+| 39 | `[u8]` | CPermissionMan ack (L170082-84); stage uncertain → ungated |
+| 47 | `[u32, u8, str]` | chat-config save's `dword_8D1928` variant (L184825-34, `v14[2540]==1` path; shared tail with 16 writes nothing more — send via `sub_661042` rate limiter); stage uncertain → ungated |
+
+Tests: `round BZ-cont: quest/profile/dialog/chat absorbs` in
+`server/test/handshake.test.ts` (5 tests — parse at the gated stages, the
+login-stage negative, and a strict-tail malformed case).
+
+### 13.19 Round BZ-cont — C→S 5 server-switch pending (`this+5251`) answered by S→C 7
+
+`CSelectServerStage::sub_5D6BFE` (L416020) sets the pending dword
+`this+5251 := 1` and fires **C→S 5** (`sub_4C1124`). The answer is **S→C 7**
+delivered to the stage's general dispatch `sub_5DAE29` (L419246 — re-reads
+the u16 wire id: 7 → `sub_5D7652`, 12 → `sub_5D7499`, 15 → `sub_5D81AD`,
+48 → `sub_4BF108`+`sub_5DAA22`, 50 → `sub_4DBDE4`, default →
+`CStage::sub_4E1393` general table):
+
+- pre-gate: `this+5251 != 1` → `ErrDisconnect` box + `sub_5D6FA0()`
+  (close socket + `PostQuitMessage`);
+- payload `[u8 code, u8 b, u32 c, u32 d, u16 e]` — error codes read only the
+  code byte; any other code reads all five (the same five fields as the
+  lobby's channel directive `sub_4E75E8`):
+  - error codes → message box + `pending := 0` (`LABEL_150` L416736; case 14
+    clears inline at L416945): 0 `ErrCannotConnect`, 2 `PremiumRecommend`,
+    4 `ErrVersionMisMatch`, 5 `ErrServerNotActive`, 11 `ErrCheckingServer`,
+    12 `AdultOnlyCh`, 13 `NexClubRegNotice`, 14 dynamic, 15
+    `TournamentAlreadyStarted`, 16 `2PCannotEnterTournament`, 17
+    `TournamentChannelChecking`;
+  - default code with `d == 0 || e == 0` → `ErrCannotConnect` +
+    `pending := 0` (goto L417070);
+  - default code with `d != 0 && e != 0` → close current socket,
+    `sub_6611CB(dword_8D2760, b, c, d, e)` channel connect, then the local
+    gate `sub_631F28(obj, 0)`: pass → **`pending := 2`** (L417085) +
+    `sub_5DAFF6` reconnect machinery; fail → `ErrDisconnectByServer` box.
+- `pending == 2` arms the VT+216 override `sub_5D736B` (L416443) →
+  `CStage::sub_4DB6BE` re-transition (the §8 id374 select-server branch).
+
+This resolves the "answer id not yet evidenced" note on the id12 row (§8).
+Our reference server never pushes the server-list (S→C 12), so the client
+never enters `CSelectServerStage` and never sends C→S 5 — documented, not
+absorbed (id stays in the unhandled A-group).
+
+**Tests**: none needed (no flow reaches it); the id7 lobby-side channel
+directive remains unpushed (capture-verified field values still required —
+§13 family note above).
