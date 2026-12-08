@@ -2,9 +2,12 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 206-id census + 61 registered it is
-145 — round BY added the9 square-family absorbs 366/373/374/375/376/
-378/379/380/382, all stage [20]).
+(round-N figure; against today's 226-id census + 61 registered it is
+165 — round BY added the9 square-family absorbs 366/373/374/375/376/
+378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
+the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
+CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
++20 re-id-only ids and +9 backfill sites were added → 226 ids / 414 sites).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -133,22 +136,71 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 145-unhandled remainder (206 census − 61 registered, round-BY
-  recompute; extraction re-derived round BX from registerAbsorb(dispatcher, id)
-  + dispatcher.register(id multiline) + logOnly(id) = 52 unique, +9 square
-  family round BY = 61) breaks
-  down by id range as:
+- the 165-unhandled remainder (226 census − 61 registered, round BY-cont
+  recompute; extraction = registerAbsorb(dispatcher, id) + dispatcher.register
+  (multiline) + logOnly(id), re-derived round BX = 52 unique, +9 square
+  family round BY = 61) breaks down by id range as:
     A. login/handshake 0-13 ......... 6  (0, 3, 4, 5, 6, 10)
-    B. early misc 14-45 ............ 11  (20, 22, 29, 32, 34-37, 43-45)
-    C. social/profile/shop 46-74 .... 5  (65, 68, 70, 72, 74)
+    B. early misc 14-45 ............ 13  (16, 20, 22, 29, 32, 34-37, 39,
+                                          43-45 — 16/39 are round BY-cont
+                                          re-id additions)
+    C. social/profile/shop 46-74 .... 6  (47, 65, 68, 70, 72, 74 — 47 is
+                                         round BY-cont re-id)
     D. room/prepare/slot 75-104 ..... 1  (81 — the rest are registered)
-    E. mid 105-200 .................. 42  (105, 106, 109, 113-159 — the
-                                          only census ids in this range)
-    F. late 201-400 .................. 80  (258, 272-372, 377, 381, 383-387
-                                        sparse, 392, 394; 366/373-376/
-                                        378-380/382 absorbed round BY)
+    E. mid 105-200 .................. 51  (105-118, 120-124, 126-151,
+                                        154-159 — +107/108/110-112/120/
+                                        121/135/143 are round BY-cont re-id)
+    F. late 201-400 .................. 88  (258, 272-275, 277-289, 291, 293,
+                                        295, 296, 298, 300-303, 306-313,
+                                        315, 316, 318, 320, 321, 324-333,
+                                        335-350, 352-359, 363, 364, 369-372,
+                                        377, 383-387, 392, 394 — 273/295/
+                                        296/298/312/369-372 are round BY-cont
+                                        re-id; 366/373-376/378-380/382
+                                        absorbed round BY)
   E/F dominate: in-match, social, square/shop/market traffic our flows
   never trigger. Re-run this diff after any new flow is mapped.
+
+Round BY-cont — census re-id blind spot closed (20 new ids / +9 sites)
+-----------------------------------------------------------------------
+The ctor sweep credited an id only at `possible_ctor_or_dtor_3(v, id)` — but
+the client also re-ids packets through `sub_5FDBDA`/`sub_5FDBE8` (identical
+bodies, both = `CSendPacketBase::sub_721200(this, id, 2)`; only other
+callers are the UDP wrapper at L449636 and the defs) after a default ctor
+or after an earlier send. All re-id sites were re-walked; every one is
+send-side (writers + finalize `sub_5FDCA3`/`sub_5FDCB5`/vtable +96/+100).
+New rows (site = the re-id call):
+  16 ×2 (L173300, L184831) chat-settings/instance family [u8, str…]
+    (L173288 region = sub_4C2765 instance manager; the L184831 path shares
+    the L184825 packet: re-id47 → [u32 …] or re-id16 → [u8 1, str …] +
+    DenyAllChatOn config tail — chat-settings save, CPermissionMan region)
+  39 ×1 (L170082) [u8 0] — CPermissionMan region (L170090), permission ack
+  47 ×1 (L184825) [u32 v20, u8 1, str …] — same chat-settings save, the
+    dword_8D1928 dialog variant (v14[2540]==1)
+  107/108/110/111/112/121/135/143 ×1 each (L242189/L242384/L242356/
+    L242258/L242299/L242327/L242415/L242038) — CGameMsgCache flush family
+    (L242051): vtable writers +32=u8/+36=u16/+40=u32, in-match message
+    cache → game layer
+  120 ×5 (L311150, L311241, L311262, L311280, L311330) [u16 3, u16 rand%5→
+    {1,2}, u32, u16 x/40, u16 y/40] — tile-position report, game layer
+  273 ×1 (L470071) / 312 ×1 (L470060) — shop-buy request pair
+    (sub_60E293 / sub_60E9D4 bodies; the sibling branch raises "ErrorBuying",
+    L470088) — shop layer, L470055 default ctor
+  295 ×1 (L366759) [u8, str] — the follow-up packet after C→S 65's 9-field
+    MyPage form (same builder sub_598BB3, gated sub_595A5F(this+50076)) —
+    profile family, reachable under PROFILE_73=auto
+  296 ×1 (L357921) [str] — re-id inside sub_58D1EB's 293→68→296 sequence
+    (gated *(this+3065)==0) — profile family, reachable under PROFILE_73=auto
+  298 ×1 (L350853) [u8] (+ sub_62F011 tail) — CShopStageNew virtual
+    sub_58454F (L350845) — shop stage; dual-direction (S→C 298 also exists)
+  369 ×1 (L430145) / 370 ×1 (L430189) / 372 ×1 (L430111) — CSquareMsgCache
+    flush family (L430172), the square counterpart of CGameMsgCache 143 —
+    square message relay, no content in our flows
+Backfilled sites on existing rows: 68 += L357916 (inside the same
+sub_58D1EB sequence), 154 += L77100/L86386 (default-ctor flushes) +
+L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
+347 += L386738/L387472.
+Registered-status of all20 new ids: none — they join the unhandled 165.
 
 Round Q — census blind spot ids 2–63 + heartbeat absorb
 =======================================================
@@ -273,5 +325,5 @@ carrying that id): 379 valid, ONE defect found and fixed —
 - replaced with `0 1 488104` — C→S id0's real build site (sub_626F1D,
   §7.1, PROTOCOL.md L269 cites the same line), which the original id
   filter had dropped.
-Totals unchanged: 206 ids / 380 sites (PROTOCOL.md §10 census claim holds).
+Totals after round BY-cont re-id fix: 226 ids / 414 sites (PROTOCOL.md §10 census claim updated).
 Tight id-set diff after the swap: ctor ids == census ids, empty both ways.

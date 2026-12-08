@@ -166,9 +166,10 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   settled round M); its reply resolves round BY = **S→C 375/376 `[u8]`**
   behind `SQUARE_AUTOJOIN_REPLY` (default none).
 - **census-gap triage + two more absorbs** (round N): diffing
-  [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 206 after round Q's ids 2–63 backfill) against the
-  dispatcher found 146 unhandled ids at round N (145 against today's
-  206-id census + 61 registered — the9 square-family absorbs of round BY)
+  [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 226 after round Q's ids 2–63 backfill + round BY-cont's re-id sweep) against the
+  dispatcher found 146 unhandled ids at round N (165 against today's
+  226-id census + 61 registered — the9 square-family absorbs of round BY
+  plus the round BY-cont census re-id fix)
   — characterized in
   [`notes_census_gaps.txt`](../notes_census_gaps.txt). Two fire inside mapped
   flows and are now absorbed: **C→S 305 `[empty]`** (`sessionClick305` — the
@@ -353,6 +354,14 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   32/34/35/36/37/44 decoded or region-tagged). Only **13** (heartbeat) and the
   crash-upload pair **7/8** (round V) fire in evidenced flows and are
   absorbed; the rest have no TW-flow trigger.
+- **Census blind spot: re-id senders** (round BY-cont): the ctor sweep
+  credited an id only at `possible_ctor_or_dtor_3(v, id)`, but packets are
+  also re-id'd through `sub_5FDBDA`/`sub_5FDBE8` (both = set-id via
+  `sub_721200`) after a default ctor or an earlier send — **20 re-id-only
+  ids** (16/39/47/107/108/110/111/112/120/121/135/143/273/295/296/298/312/
+  369/370/372) and **9 backfill sites** (68/154/156/345/347) were missing;
+  census now = **226 ids / 414 sites**, all 20 unregistered (→165 unhandled),
+  families + sites itemized in `notes_census_gaps.txt`.
   UDP-side ids 2/4/7/8/9/10/11 on `CSendPacketUDP` are the separate game
   transport — out of scope.
 - **Room feature gaps**: the **87** full-update variant (no distinct evidenced
