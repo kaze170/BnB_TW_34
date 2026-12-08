@@ -1232,6 +1232,44 @@ export function registerLobbyHandlers(
   // 321 = bare companion sent right after 37 when shop state this+8 == 2
   // (L340085-92, no payload writes). Same trigger/gate as 37.
   registerAbsorb(dispatcher, 321, [10, 11, 12, 16], () => "(empty)", true, "shopFlag321");
+
+  // 70 = chat notice `[u8 kind, str]` — three sites, kinds 0/1/2:
+  // L185127 (kind0, inside sub_4D025E — routed from CChatStage::
+  // sub_4D27EA's id chain at L187058, i.e. an S→C push response),
+  // L186326 (kind2, guard dword_8D1ACC+3380) and L186416 (kind1, guards
+  // v9==3 ∧ sub_62F67C(dword_8D1AC0)==-1) inside the chat-family virtual
+  // sub_4D185E (CChatStage/CChattingStage/CSessionStage +9 — its wire id
+  // sits in the unmapped VT slot). Both triggers are server pushes we
+  // never send; no pending flag is written. Gate = the CChatStage
+  // dispatch chain (lobby sub_4EC5C2 → sub_4D27EA → CStage per §13.7,
+  // plus prepare/chat/exchange/practice descendants).
+  registerAbsorb(dispatcher, 70, [11, 12, 16, 17, 18], (r) => {
+    const kind = r.u8();
+    const text = r.str();
+    return `kind=${kind} str="${text}"`;
+  }, true, "chatNotice70");
+  // 72 = chat-instance report `[u8, u8, u8, count×str]` — single site
+  // sub_4C2765 L173288 (dword_8D1934 instance manager). It sends through
+  // the connection's +13/+14 dispatchers (channel sockets — our reference
+  // server never issues a channel directive, so it never arrives), then
+  // RE-IDS the same buffer to 16 via sub_5FDBDA → sub_721200 which resets
+  // the payload cursor (`*(this+6)=0`) and re-sends as
+  // `[u8 count, count×str]` — this rewind is why the 16 absorb's shape
+  // is correct. Stage moot on the main socket → ungated.
+  registerAbsorb(dispatcher, 72, undefined, (r) => {
+    const a = r.u8(), b = r.u8(), n = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(r.str());
+    return `u8a=${a} u8b=${b} count=${n} items=[${items.join(", ")}]`;
+  }, true, "chatInstance72");
+  // 74 = type/record state report `[u8, u8]` — global helper sub_67698A
+  // L560413 (dword_91D134 game-type table), four callers across
+  // shop/profile/misc regions (L355867/L362967/L471361/L476653) →
+  // fire-from-many-places state report → ungated.
+  registerAbsorb(dispatcher, 74, undefined, (r) => {
+    const a = r.u8(), b = r.u8();
+    return `u8a=${a} u8b=${b}`;
+  }, true, "typeState74");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

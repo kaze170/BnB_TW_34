@@ -4608,6 +4608,39 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("chat C-group 70/72/74 parse (gated 70 at lobby; 72/74 ungated)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // negative for the gated one: stage 1 is outside [11,12,16,17,18]
+      client.sendPacket(70, (w) => w.u8(1).str("x"));
+      await Bun.sleep(80);
+      expect(
+        lines.some((l) => l.includes("C→S 70 ignored: client stage 1, expected 11/12/16/17/18")),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("chatNotice70"))).toBe(false);
+      await toLobby(client);
+      client.sendPacket(70, (w) => w.u8(2).str("hello"));
+      client.sendPacket(72, (w) => w.u8(9).u8(3).u8(2).str("aa").str("bb"));
+      client.sendPacket(74, (w) => w.u8(4).u8(5));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes('chatNotice70: kind=2 str="hello"'))).toBe(true);
+      expect(
+        lines.some((l) => l.includes("chatInstance72: u8a=9 u8b=3 count=2 items=[aa, bb]")),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("typeState74: u8a=4 u8b=5"))).toBe(true);
+      // malformed tails warn
+      client.sendPacket(70, (w) => w.u8(1).str("x").u8(1));
+      client.sendPacket(74, (w) => w.u8(1).u8(2).u8(3));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("chatNotice70: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("typeState74: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);
