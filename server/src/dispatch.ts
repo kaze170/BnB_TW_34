@@ -1126,17 +1126,21 @@ export function registerLobbyHandlers(
     const v = r.str();
     return `str=${v}`;
   }, true, "profileStr296");
-  // 29 = CNexonClubDlg `[str, str, str]` (sub_4BF67A L113398-12) — login
-  // stage dialog (clientStage 1).
+  // 29 = CNexonClubDlg `[str, str]` (sub_4BF67A L113398-23 — str1
+  // unconditional, str2 from the flag64 md5 branch or the plain field)
+  // — login-stage dialog (clientStage 1).
   registerAbsorb(dispatcher, 29, [1], (r) => {
-    const a = r.str(), b = r.str(), c = r.str();
-    return `a=${a} b=${b} c=${c}`;
+    const a = r.str(), b = r.str();
+    return `a=${a} b=${b}`;
   }, true, "nexonClub29");
-  // 32 = CEKeyClientHandler `[u8, str, str, u8, u32]` (sub_5EF629
-  // L406809-13) — login-stage key auth.
+  // 32 = CEKeyClientHandler `[u8 count, count×(str, u8, u32)]`
+  // (sub_5EF629 L406809-39 — count byte then the entry loop) —
+  // login-stage key auth.
   registerAbsorb(dispatcher, 32, [1], (r) => {
-    const a = r.u8(), b = r.str(), c = r.str(), d = r.u8(), e = r.u32();
-    return `u8a=${a} s1=${b} s2=${c} u8b=${d} u32=${e}`;
+    const n = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`str="${r.str()}" u8=${r.u8()} u32=${r.u32()}`);
+    return `count=${n} items=[${items.join(", ")}]`;
   }, true, "keyAuth32");
   // 34 = CNewUserWithPTDlg `[u8, str]` ×2 (L163549/L164196 region),
   // 36 = `[str, str, u8]` (L164196-98), 35 = `[str×5, u8, str, str]`
@@ -1154,11 +1158,11 @@ export function registerLobbyHandlers(
     const a = r.str(), b = r.str(), c = r.u8();
     return `s1=${a} s2=${b} u8=${c}`;
   }, true, "newUser36");
-  // 45 = CFindPasswordDlg `[str, str, str, str]` (L158229-32) — login
-  // stage.
+  // 45 = CFindPasswordDlg `[str, str, str]` (L158229-55 — str1, the
+  // flag64 md5/plain str2, str3) — login stage.
   registerAbsorb(dispatcher, 45, [1], (r) => {
-    const a = r.str(), b = r.str(), c = r.str(), d = r.str();
-    return `a=${a} b=${b} c=${c} d=${d}`;
+    const a = r.str(), b = r.str(), c = r.str();
+    return `a=${a} b=${b} c=${c}`;
   }, true, "findPassword45");
   // 16 = chat-config submit `[u8 count, count×str]` — two send sites:
   // L173300 (instance-manager family, count = v5) and L184831 (the
@@ -1445,8 +1449,8 @@ export function registerLobbyHandlers(
   // virtuals — the fall-through serves every stage → ungated). ────────
   // 287 = [u8, str] ×3 — L198263/L198386/L198431 (kind byte a3 + text).
   registerAbsorb(dispatcher, 287, undefined, (r) => {
-    const a = r.u8(), b = r.str();
-    return `u8=${a} str="${b}"`;
+    const a = r.u8(), b = r.str(), c = r.str();
+    return `u8=${a} str1="${b}" str2="${c}"`;
   }, true, "stageNote287");
   // 306 = [u8] ×3 — L196473 (CStage virtual) + L354141/L375138 (both
   //   config map key1-gated client-side), byte always 0.
@@ -1634,8 +1638,8 @@ export function registerLobbyHandlers(
   // 384 = [u8 kind, u32, u32] ×3 (kinds 0/1/2, L55561/L55631/L55690 —
   //   early-region counter announces with /30 and /3 math).
   registerAbsorb(dispatcher, 384, undefined, (r) => {
-    const k = r.u8(), a = r.u32(), b = r.u32();
-    return `kind=${k} u32a=${a} u32b=${b}`;
+    const k = r.u8(), a = r.u32(), b = r.u32(), c = r.str();
+    return `kind=${k} u32a=${a} u32b=${b} str="${c}"`;
   }, true, "earlyCnt384");
   // 385 = [u8, u8, u8] — CECardDlg L410169 (loop sends exactly three
   //   validated u8s, range [0,100)).
@@ -1651,6 +1655,102 @@ export function registerLobbyHandlers(
   }, false, "ecardAck386");
   // 387 = 2×[u8 flag, flag→str] — CECardNumberDlg L411381 (slot loop:
   //   flag0 → bare u8, flag1 → u8 + str; two slots).
+  // ── Batch D: the final late-region stragglers (F group close). ─────
+  // 258/280/281/282 = [empty] — flush-only builders (sub_62F011, no
+  //   writes) at L474697/L474667/L464840/L474727.
+  registerAbsorb(dispatcher, 258, undefined, () => "(empty)", true, "lateFlush258");
+  registerAbsorb(dispatcher, 280, undefined, () => "(empty)", true, "lateFlush280");
+  registerAbsorb(dispatcher, 281, undefined, () => "(empty)", true, "lateFlush281");
+  registerAbsorb(dispatcher, 282, undefined, () => "(empty)", true, "lateFlush282");
+  // 272 = [u8 kind] ×3 (kinds 0/1 — L464855/L350836/L352724).
+  registerAbsorb(dispatcher, 272, undefined, (r) => `kind=${r.u8()}`, true, "lateKind272");
+  // 273 = [u32, u32] — re-id at L470071, writes via sub_60E293
+  //   (VT+40 ×2) — the shop-buy pair with 312.
+  registerAbsorb(dispatcher, 273, undefined, (r) => {
+    const a = r.u32(), b = r.u32();
+    return `u32a=${a} u32b=${b}`;
+  }, true, "shopBuy273");
+  // 274 = [u32, str, u32] — L453891.
+  registerAbsorb(dispatcher, 274, undefined, (r) => {
+    const a = r.u32(), b = r.str(), c = r.u32();
+    return `u32a=${a} str="${b}" u32b=${c}`;
+  }, true, "lateAsk274");
+  // 275 = [u8, u16, greedy (u32, u32) pairs] — L477382 (linked-list
+  //   loop with no count prefix → parse pairs until the end).
+  registerAbsorb(dispatcher, 275, undefined, (r) => {
+    const a = r.u8(), b = r.u16();
+    const pairs: string[] = [];
+    while (r.remaining >= 8) pairs.push(`(${r.u32()}, ${r.u32()})`);
+    return `u8=${a} u16=${b} pairs=[${pairs.join(", ")}]`;
+  }, false, "lateList275");
+  // 277 = tagged union — kind0/2 → [u8, u8]; kind1/3 → [u8 ×4]
+  //   (L111024/L350672/L350704/L350733/L356878/L363271).
+  registerAbsorb(dispatcher, 277, undefined, (r) => {
+    const kind = r.u8();
+    const a = r.u8();
+    if (kind === 1 || kind === 3) {
+      const b = r.u8(), c = r.u8();
+      return `kind=${kind} u8s=[${a}, ${b}, ${c}]`;
+    }
+    return `kind=${kind} u8a=${a} u8b=${r.u8()}`;
+  }, true, "lateTag277");
+  // 278 = [u8, u8, u32, str] ×4 (L360466/L475411/L510231/L510330).
+  registerAbsorb(dispatcher, 278, undefined, (r) => {
+    const a = r.u8(), b = r.u8(), c = r.u32(), d = r.str();
+    return `u8a=${a} u8b=${b} u32=${c} str="${d}"`;
+  }, true, "lateRow278");
+  // 279 = [u8, u8, greedy (u32, str) pairs] — L151457 (two conditional
+  //   loops with no count prefix; lobby-dialog region → [11]).
+  registerAbsorb(dispatcher, 279, [11], (r) => {
+    const a = r.u8(), b = r.u8();
+    const items: string[] = [];
+    while (r.remaining > 0) items.push(`(${r.u32()}, "${r.str()}")`);
+    return `u8a=${a} u8b=${b} items=[${items.join(", ")}]`;
+  }, false, "lobbyGrid279");
+  // 283 = [u32, str, str] ×2 (L342727/L470646).
+  registerAbsorb(dispatcher, 283, undefined, (r) => {
+    const a = r.u32(), b = r.str(), c = r.str();
+    return `u32=${a} str1="${b}" str2="${c}"`;
+  }, true, "latePair283");
+  // 284 = [str, str] ×2 (L153618/L156909 — the sub_4B10F6 lobby-dialog
+  //   region → [11]).
+  registerAbsorb(dispatcher, 284, [11], (r) => {
+    const a = r.str(), b = r.str();
+    return `str1="${a}" str2="${b}"`;
+  }, true, "lobbyDlg284");
+  // 285 = [empty] — ctor → flush → send with no writes (L232279).
+  registerAbsorb(dispatcher, 285, undefined, () => "(empty)", true, "lateEmpty285");
+  // 286 = [u32, u32] — L468604.
+  registerAbsorb(dispatcher, 286, undefined, (r) => {
+    const a = r.u32(), b = r.u32();
+    return `u32a=${a} u32b=${b}`;
+  }, true, "lateNum286");
+  // 300 = [str, str, str] — L140519 (login/profile dialog region → [11]).
+  registerAbsorb(dispatcher, 300, [11], (r) => {
+    const a = r.str(), b = r.str(), c = r.str();
+    return `str1="${a}" str2="${b}" str3="${c}"`;
+  }, true, "lobbyAsk300");
+  // 301 = [str, u8] ×3 (L138773/L552683/L552701 — kind byte from the
+  //   a1/0 variants) → [11].
+  registerAbsorb(dispatcher, 301, [11], (r) => {
+    const a = r.str(), b = r.u8();
+    return `str="${a}" u8=${b}`;
+  }, true, "lobbySel301");
+  // 302 = [str, u32] — L139287 → [11].
+  registerAbsorb(dispatcher, 302, [11], (r) => {
+    const a = r.str(), b = r.u32();
+    return `str="${a}" u32=${b}`;
+  }, true, "lobbyRow302");
+  // 303 = [str] — L138788 → [11].
+  registerAbsorb(dispatcher, 303, [11], (r) => `str="${r.str()}"`, true, "lobbyTxt303");
+  // 312 = [str, u32, u32] — re-id at L470060, writes via sub_60E9D4
+  //   (VT+48 str, VT+40 ×2 — the Nexon-pass shop-buy request).
+  registerAbsorb(dispatcher, 312, undefined, (r) => {
+    const a = r.str(), b = r.u32(), c = r.u32();
+    return `str="${a}" u32a=${b} u32b=${c}`;
+  }, true, "shopPass312");
+  // 313 = [u8] — L471701.
+  registerAbsorb(dispatcher, 313, undefined, (r) => `u8=${r.u8()}`, true, "shopNote313");
   registerAbsorb(dispatcher, 387, undefined, (r) => {
     const parts: string[] = [];
     for (let i = 0; i < 2; i++) {
@@ -2111,7 +2211,8 @@ export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
   registerAbsorb(dispatcher, 89, [12, 18], (r) => `b=[${r.u8()},${r.u8()},${r.u8()},${r.u8()}]`);
   // 93: start-game request — grade gate sub_6213C4 (else "InvalidGradeToStart"),
   // u32 = dword_9192AC+136; senders in CPrepareStagePractice.
-  registerAbsorb(dispatcher, 93, [12, 18], (r) => `userId=${r.u32()}`);
+  registerAbsorb(dispatcher, 93, [12, 18], (r) =>
+    r.remaining > 0 ? `userId=${r.u32()}` : "(empty)");
   // 96: caller is CPrepareStagePractice::sub_4F7991 (cmds 3600/3700) only.
   registerAbsorb(dispatcher, 96, [18], (r) => `a=${r.u8()} b=${r.u8()}`);
 

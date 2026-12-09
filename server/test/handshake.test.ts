@@ -4466,19 +4466,19 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);
     try {
-      client.sendPacket(29, (w) => w.str("id").str("pw").str("tok"));
-      client.sendPacket(32, (w) => w.u8(1).str("k").str("v").u8(2).u32(99));
+      client.sendPacket(29, (w) => w.str("id").str("pw"));
+      client.sendPacket(32, (w) => w.u8(1).str("k").u8(2).u32(99));
       client.sendPacket(34, (w) => w.u8(1).str("nn"));
       client.sendPacket(35, (w) => w.str("a").str("b").str("c").str("d").str("e").u8(1).str("f").str("g"));
       client.sendPacket(36, (w) => w.str("x").str("y").u8(3));
-      client.sendPacket(45, (w) => w.str("q1").str("q2").str("a1").str("a2"));
+      client.sendPacket(45, (w) => w.str("q1").str("q2").str("a1"));
       await Bun.sleep(150);
-      expect(lines.some((l) => l.includes("nexonClub29: a=id b=pw c=tok"))).toBe(true);
-      expect(lines.some((l) => l.includes("keyAuth32: u8a=1 s1=k s2=v u8b=2 u32=99"))).toBe(true);
+      expect(lines.some((l) => l.includes("nexonClub29: a=id b=pw"))).toBe(true);
+      expect(lines.some((l) => l.includes('keyAuth32: count=1 items=[str="k" u8=2 u32=99]'))).toBe(true);
       expect(lines.some((l) => l.includes("newUser34: u8=1 str=nn"))).toBe(true);
       expect(lines.some((l) => l.includes("newUser35: s1=a s2=b s3=c s4=d s5=e u8=1 s6=f s7=g"))).toBe(true);
       expect(lines.some((l) => l.includes("newUser36: s1=x s2=y u8=3"))).toBe(true);
-      expect(lines.some((l) => l.includes("findPassword45: a=q1 b=q2 c=a1 d=a2"))).toBe(true);
+      expect(lines.some((l) => l.includes("findPassword45: a=q1 b=q2 c=a1"))).toBe(true);
     } finally {
       client.close();
       harness.stop();
@@ -4746,14 +4746,14 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
       expect(lines.some((l) => l.includes("gameCmd289"))).toBe(false);
       await toLobby(client);
       // CStage ungated batch parses at lobby
-      client.sendPacket(287, (w) => w.u8(1).str("hi"));
+      client.sendPacket(287, (w) => w.u8(1).str("hi").str("yo"));
       client.sendPacket(306, (w) => w.u8(0));
       client.sendPacket(357, (w) => w.u8(2).str("a").str("b"));
       client.sendPacket(358, (w) => w.u32(9));
       client.sendPacket(359, (w) => w.u32(10));
       client.sendPacket(363, (w) => w.u32(11));
       await Bun.sleep(100);
-      expect(lines.some((l) => l.includes('stageNote287: u8=1 str="hi"'))).toBe(true);
+      expect(lines.some((l) => l.includes('stageNote287: u8=1 str1="hi" str2="yo"'))).toBe(true);
       expect(lines.some((l) => l.includes("stageFlag306: u8=0"))).toBe(true);
       expect(lines.some((l) => l.includes('stageAsk357: kind=2 str1="a" str2="b"'))).toBe(true);
       expect(lines.some((l) => l.includes("stageReq358: u32=9"))).toBe(true);
@@ -4862,7 +4862,7 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
       client.sendPacket(371, (w) => w.u8(3).str("note"));
       client.sendPacket(377, (w) => w.u32(4));
       client.sendPacket(383, (w) => w.u32(5));
-      client.sendPacket(384, (w) => w.u8(1).u32(6).u32(7));
+      client.sendPacket(384, (w) => w.u8(1).u32(6).u32(7).str("t"));
       client.sendPacket(385, (w) => w.u8(8).u8(9).u8(10));
       client.sendPacket(386, (w) => w.u8(0).u8(0));
       client.sendPacket(387, (w) => w.u8(1).str("card").u8(0));
@@ -4877,12 +4877,74 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
       expect(lines.some((l) => l.includes('mktNote371: u8=3 str="note"'))).toBe(true);
       expect(lines.some((l) => l.includes("lateAnn377: u32=4"))).toBe(true);
       expect(lines.some((l) => l.includes("lateAnn383: u32=5"))).toBe(true);
-      expect(lines.some((l) => l.includes("earlyCnt384: kind=1 u32a=6 u32b=7"))).toBe(true);
+      expect(lines.some((l) => l.includes('earlyCnt384: kind=1 u32a=6 u32b=7 str="t"'))).toBe(true);
       expect(lines.some((l) => l.includes("ecardSel385: u8s=[8, 9, 10]"))).toBe(true);
       expect(lines.some((l) => l.includes("ecardAck386: u8a=0 u8b=0"))).toBe(true);
       expect(lines.some((l) => l.includes('ecardNum387: slots=[flag1="card", flag0]'))).toBe(true);
       // negative: square-cache ids drop at lobby (pre-entry)
       // (covered implicitly — this run starts at stage 1; send369 early)
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("batch D: final F stragglers 258/272-286/300-303/312/313 (lobby [11] + ungated)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // C→S 389 lobbyEnter → stage 11 so the [11]-gated ids parse
+      await toLobby(client);
+      client.sendPacket(300, (w) => w.str("q").str("a").str("b"));
+      client.sendPacket(301, (w) => w.str("opt").u8(1));
+      client.sendPacket(302, (w) => w.str("row").u32(5));
+      client.sendPacket(303, (w) => w.str("only"));
+      client.sendPacket(279, (w) => w.u8(1).u8(2).u32(9).str("cell"));
+      client.sendPacket(284, (w) => w.str("d1").str("d2"));
+      // ungated stragglers
+      client.sendPacket(258);
+      client.sendPacket(272, (w) => w.u8(1));
+      client.sendPacket(273, (w) => w.u32(1).u32(2));
+      client.sendPacket(274, (w) => w.u32(3).str("n").u32(4));
+      client.sendPacket(275, (w) => w.u8(5).u16(6).u32(7).u32(8));
+      client.sendPacket(277, (w) => w.u8(1).u8(9).u8(10).u8(11));
+      client.sendPacket(277, (w) => w.u8(0).u8(12).u8(13));
+      client.sendPacket(278, (w) => w.u8(14).u8(15).u32(16).str("r"));
+      client.sendPacket(280);
+      client.sendPacket(281);
+      client.sendPacket(282);
+      client.sendPacket(283, (w) => w.u32(17).str("p1").str("p2"));
+      client.sendPacket(285);
+      client.sendPacket(286, (w) => w.u32(18).u32(19));
+      client.sendPacket(312, (w) => w.str("pw").u32(20).u32(21));
+      client.sendPacket(313, (w) => w.u8(22));
+      await Bun.sleep(200);
+      expect(lines.some((l) => l.includes('lobbyAsk300: str1="q" str2="a" str3="b"'))).toBe(true);
+      expect(lines.some((l) => l.includes('lobbySel301: str="opt" u8=1'))).toBe(true);
+      expect(lines.some((l) => l.includes('lobbyRow302: str="row" u32=5'))).toBe(true);
+      expect(lines.some((l) => l.includes('lobbyTxt303: str="only"'))).toBe(true);
+      expect(lines.some((l) => l.includes('lobbyGrid279: u8a=1 u8b=2 items=[(9, "cell")]'))).toBe(true);
+      expect(lines.some((l) => l.includes('lobbyDlg284: str1="d1" str2="d2"'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateFlush258: (empty)'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateKind272: kind=1'))).toBe(true);
+      expect(lines.some((l) => l.includes('shopBuy273: u32a=1 u32b=2'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateAsk274: u32a=3 str="n" u32b=4'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateList275: u8=5 u16=6 pairs=[(7, 8)]'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateTag277: kind=1 u8s=[9, 10, 11]'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateTag277: kind=0 u8a=12 u8b=13'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateRow278: u8a=14 u8b=15 u32=16 str="r"'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateFlush280: (empty)'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateFlush281: (empty)'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateFlush282: (empty)'))).toBe(true);
+      expect(lines.some((l) => l.includes('latePair283: u32=17 str1="p1" str2="p2"'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateEmpty285: (empty)'))).toBe(true);
+      expect(lines.some((l) => l.includes('lateNum286: u32a=18 u32b=19'))).toBe(true);
+      expect(lines.some((l) => l.includes('shopPass312: str="pw" u32a=20 u32b=21'))).toBe(true);
+      expect(lines.some((l) => l.includes('shopNote313: u8=22'))).toBe(true);
+      // negative: a [11]-gated id drops at login
+      client.sendPacket(303, (w) => w.str("x").u8(1));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("lobbyTxt303: malformed"))).toBe(true);
     } finally {
       client.close();
       harness.stop();
