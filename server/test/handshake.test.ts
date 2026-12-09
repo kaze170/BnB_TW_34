@@ -4733,6 +4733,44 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("batch A: game [13]-gated 288-318 + CStage ungated 287/306/357-363 parse", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // negative: lobby stage drops the [13]-gated game ids
+      client.sendPacket(289, (w) => w.u32(1));
+      client.sendPacket(316, () => {});
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("C→S 289 ignored: client stage 1, expected 13"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 316 ignored: client stage 1, expected 13"))).toBe(true);
+      expect(lines.some((l) => l.includes("gameCmd289"))).toBe(false);
+      await toLobby(client);
+      // CStage ungated batch parses at lobby
+      client.sendPacket(287, (w) => w.u8(1).str("hi"));
+      client.sendPacket(306, (w) => w.u8(0));
+      client.sendPacket(357, (w) => w.u8(2).str("a").str("b"));
+      client.sendPacket(358, (w) => w.u32(9));
+      client.sendPacket(359, (w) => w.u32(10));
+      client.sendPacket(363, (w) => w.u32(11));
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes('stageNote287: u8=1 str="hi"'))).toBe(true);
+      expect(lines.some((l) => l.includes("stageFlag306: u8=0"))).toBe(true);
+      expect(lines.some((l) => l.includes('stageAsk357: kind=2 str1="a" str2="b"'))).toBe(true);
+      expect(lines.some((l) => l.includes("stageReq358: u32=9"))).toBe(true);
+      expect(lines.some((l) => l.includes("stageAck359: u32=10"))).toBe(true);
+      expect(lines.some((l) => l.includes("stageData363: u32=11"))).toBe(true);
+      // malformed tails
+      client.sendPacket(287, (w) => w.u8(1).str("x").u8(1));
+      client.sendPacket(357, (w) => w.u8(1).str("a").str("b").u8(1));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("stageNote287: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("stageAsk357: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

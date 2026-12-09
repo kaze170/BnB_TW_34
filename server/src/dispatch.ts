@@ -1397,6 +1397,73 @@ export function registerLobbyHandlers(
     const v = r.u32();
     return `u32=${v}`;
   }, true, "marketLucci333");
+
+  // ── in-match batch (CGOBomber/CCtrlMsgView/game-state regions — the
+  // stage-13 class family; our flows never set clientStage 13, so these
+  // never fire, but every shape is wire-safe). ─────────────────────────
+  // 288 = [empty] — sub_63AFFB L507075 (state words this+272/230).
+  registerAbsorb(dispatcher, 288, [13], () => "(empty)", true, "gameFlag288");
+  // 289 = [u32] — L506249 (sub_47CC46 string-checked arg).
+  registerAbsorb(dispatcher, 289, [13], (r) => `u32=${r.u32()}`, true, "gameCmd289");
+  // 307 = [u8, str, str] — L509549.
+  registerAbsorb(dispatcher, 307, [13], (r) => {
+    const a = r.u8(), b = r.str(), c = r.str();
+    return `u8=${a} str1="${b}" str2="${c}"`;
+  }, true, "gameMsg307");
+  // 308 = [u8, u8] — L509435.
+  registerAbsorb(dispatcher, 308, [13], (r) => {
+    const a = r.u8(), b = r.u8();
+    return `u8a=${a} u8b=${b}`;
+  }, true, "gamePair308");
+  // 309 = [u8] — L510179 (msgbox follow-up on dword_8D1928).
+  registerAbsorb(dispatcher, 309, [13], (r) => `u8=${r.u8()}`, true, "gameCode309");
+  // 310 = [u32] — L518243 (guard v18&4).
+  registerAbsorb(dispatcher, 310, [13], (r) => `u32=${r.u32()}`, true, "gameId310");
+  // 311 = [empty] — twin sites L514170 (game-state guards sub_6426E4
+  //   5/7) + L517556 (this+77), both bare.
+  registerAbsorb(dispatcher, 311, [13], () => "(empty)", true, "gamePing311");
+  // 315 = [u8, u32, u32, u32, u32] — CCtrlMsgView L516785 (guard
+  //   sub_6426E4(1)+v13==5 — in-match score math).
+  registerAbsorb(dispatcher, 315, [13], (r) => {
+    const a = r.u8();
+    const nums = [r.u32(), r.u32(), r.u32(), r.u32()];
+    return `u8=${a} u32s=[${nums.join(", ")}]`;
+  }, true, "ctrlView315");
+  // 316 = [empty] — L516127 sends BARE then re-ids the same buffer to
+  //   317 via sub_5FDBE8 and sends [u8] (the census missed 317's re-id
+  //   site — added round BZ-cont, census → 227 ids).
+  registerAbsorb(dispatcher, 316, [13], () => "(empty)", true, "ctrlFlush316");
+  // 317 = [u8] — re-id target of the 316 block (L516130), byte =
+  //   *(this+180); receive side routes 317 → sub_4DBF28 (§12.2 table).
+  registerAbsorb(dispatcher, 317, [13], (r) => `u8=${r.u8()}`, true, "ctrlMsg317");
+  // 318 = [u32, u8] — L514150.
+  registerAbsorb(dispatcher, 318, [13], (r) => {
+    const a = r.u32(), b = r.u8();
+    return `u32=${a} u8=${b}`;
+  }, true, "gameRow318");
+  // ── CStage-base batch (sub_4DF000/sub_4E0571/sub_4DBF28/CStage
+  // virtuals — the fall-through serves every stage → ungated). ────────
+  // 287 = [u8, str] ×3 — L198263/L198386/L198431 (kind byte a3 + text).
+  registerAbsorb(dispatcher, 287, undefined, (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str="${b}"`;
+  }, true, "stageNote287");
+  // 306 = [u8] ×3 — L196473 (CStage virtual) + L354141/L375138 (both
+  //   config map key1-gated client-side), byte always 0.
+  registerAbsorb(dispatcher, 306, undefined, (r) => `u8=${r.u8()}`, true, "stageFlag306");
+  // 357 = [u8 kind, str, str] ×4 — L199228 (kind2) + L199290/L199304
+  //   (kind1) + L199317 (kind0), sub_4E0571 CStage region.
+  registerAbsorb(dispatcher, 357, undefined, (r) => {
+    const k = r.u8(), a = r.str(), b = r.str();
+    return `kind=${k} str1="${a}" str2="${b}"`;
+  }, true, "stageAsk357");
+  // 358 = [u32] — sub_4DBF28 L195462 (the S→C 317 receive target also
+  //   lives here — dual-direction id).
+  registerAbsorb(dispatcher, 358, undefined, (r) => `u32=${r.u32()}`, true, "stageReq358");
+  // 359 = [u32] — L196248 (same region).
+  registerAbsorb(dispatcher, 359, undefined, (r) => `u32=${r.u32()}`, true, "stageAck359");
+  // 363 = [u32] — CStage virtual L200171 (config map key25-gated tail).
+  registerAbsorb(dispatcher, 363, undefined, (r) => `u32=${r.u32()}`, true, "stageData363");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
