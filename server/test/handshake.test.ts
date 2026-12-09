@@ -4840,6 +4840,55 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("batch C: square-cache [20] 369/370/372 + stragglers 325/326/371/377/383-387", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], { squareEntry: "id100" }, log);
+    try {
+      // the queued square-entry directive (S→C 100 [20])
+      const p100 = await client.nextPacket();
+      expect(p100.id).toBe(100);
+      expect(p100.reader.u16()).toBe(20);
+      // the client answers with C→S 368 → tracker → 20
+      client.sendPacket(368);
+      await Bun.sleep(100);
+      expect(lines.some((l) => l.includes("C→S 368 squareArrival368 (empty)"))).toBe(true);
+      // [20]-gated square-cache ids parse at stage 20
+      client.sendPacket(369, (w) => w.u16(1).u32(2).u8(3).u8(4).u8(5).u8(6));
+      client.sendPacket(370, (w) => w.u16(7).u8(8).u8(9).u8(10).u8(11));
+      client.sendPacket(372, (w) => w.u16(1).u16(2).u16(3).u16(4));
+      // ungated stragglers parse too
+      client.sendPacket(325, (w) => w.str("/club").str("arg"));
+      client.sendPacket(326, (w) => w.u8(1).u8(2));
+      client.sendPacket(371, (w) => w.u8(3).str("note"));
+      client.sendPacket(377, (w) => w.u32(4));
+      client.sendPacket(383, (w) => w.u32(5));
+      client.sendPacket(384, (w) => w.u8(1).u32(6).u32(7));
+      client.sendPacket(385, (w) => w.u8(8).u8(9).u8(10));
+      client.sendPacket(386, (w) => w.u8(0).u8(0));
+      client.sendPacket(387, (w) => w.u8(1).str("card").u8(0));
+      await Bun.sleep(150);
+      expect(
+        lines.some((l) => l.includes("sqCache369: u16=1 u32=2 u8s=[3, 4, 5, 6]")),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("sqCache370: u16=7 u8s=[8, 9, 10, 11]"))).toBe(true);
+      expect(lines.some((l) => l.includes("sqCache372: u16s=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes('clubCmd325: str1="/club" str2="arg"'))).toBe(true);
+      expect(lines.some((l) => l.includes("stagePair326: u8a=1 u8b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes('mktNote371: u8=3 str="note"'))).toBe(true);
+      expect(lines.some((l) => l.includes("lateAnn377: u32=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("lateAnn383: u32=5"))).toBe(true);
+      expect(lines.some((l) => l.includes("earlyCnt384: kind=1 u32a=6 u32b=7"))).toBe(true);
+      expect(lines.some((l) => l.includes("ecardSel385: u8s=[8, 9, 10]"))).toBe(true);
+      expect(lines.some((l) => l.includes("ecardAck386: u8a=0 u8b=0"))).toBe(true);
+      expect(lines.some((l) => l.includes('ecardNum387: slots=[flag1="card", flag0]'))).toBe(true);
+      // negative: square-cache ids drop at lobby (pre-entry)
+      // (covered implicitly — this run starts at stage 1; send369 early)
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

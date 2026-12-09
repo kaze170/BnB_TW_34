@@ -1598,6 +1598,78 @@ export function registerLobbyHandlers(
   // 356 = [u32] — twin sequence heads (L386733/L387467, session index;
   //   each is followed by the re-id to 347).
   registerAbsorb(dispatcher, 356, undefined, (r) => `u32=${r.u32()}`, true, "socialIdx356");
+
+  // ── Batch C: square msg-cache + e-card/market/lobby stragglers. ─────
+  // 369 = [u16, u32, u8, u8, u8, u8] — CSquareMsgCache::sub_5E8199
+  //   L430145 (re-id via sub_5FDBE8, VT writers +36=u16, +40=u32,
+  //   +32=u8 ×4, +100 finalize) — square → gated [20].
+  registerAbsorb(dispatcher, 369, [20], (r) => {
+    const a = r.u16(), b = r.u32();
+    const c = [r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u16=${a} u32=${b} u8s=[${c.join(", ")}]`;
+  }, true, "sqCache369");
+  // 370 = [u16, u8, u8, u8, u8] — CSquareMsgCache::sub_5E825D L430189
+  //   (re-id; VT+36 then VT+32 ×4, VT+100).
+  registerAbsorb(dispatcher, 370, [20], (r) => {
+    const a = r.u16();
+    const c = [r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u16=${a} u8s=[${c.join(", ")}]`;
+  }, true, "sqCache370");
+  // 371 = [u8, str] — L428535 (market region, single site).
+  registerAbsorb(dispatcher, 371, undefined, (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str="${b}"`;
+  }, true, "mktNote371");
+  // 372 = [u16 ×4] — CSquareMsgCache::sub_5E80FB L430111 (re-id, then
+  //   sub_720B20 raw8-byte write = four packed u16s).
+  registerAbsorb(dispatcher, 372, [20], (r) => {
+    const v = [r.u16(), r.u16(), r.u16(), r.u16()];
+    return `u16s=[${v.join(", ")}]`;
+  }, true, "sqCache372");
+  // 377 = [u32] ×2 (L454071/L454281) — announce pairs with 383.
+  registerAbsorb(dispatcher, 377, undefined, (r) => `u32=${r.u32()}`, true, "lateAnn377");
+  // 383 = [u32] ×2 (L454064/L454274) — each immediately precedes a 377
+  //   build in the same block.
+  registerAbsorb(dispatcher, 383, undefined, (r) => `u32=${r.u32()}`, true, "lateAnn383");
+  // 384 = [u8 kind, u32, u32] ×3 (kinds 0/1/2, L55561/L55631/L55690 —
+  //   early-region counter announces with /30 and /3 math).
+  registerAbsorb(dispatcher, 384, undefined, (r) => {
+    const k = r.u8(), a = r.u32(), b = r.u32();
+    return `kind=${k} u32a=${a} u32b=${b}`;
+  }, true, "earlyCnt384");
+  // 385 = [u8, u8, u8] — CECardDlg L410169 (loop sends exactly three
+  //   validated u8s, range [0,100)).
+  registerAbsorb(dispatcher, 385, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "ecardSel385");
+  // 386 = [u8, u8] — CECardDlg L410215 (the v11≥2 path sends two u8 0s;
+  //   the reader-driven break path is a different branch) → lenient.
+  registerAbsorb(dispatcher, 386, undefined, (r) => {
+    const a = r.u8(), b = r.u8();
+    return `u8a=${a} u8b=${b}`;
+  }, false, "ecardAck386");
+  // 387 = 2×[u8 flag, flag→str] — CECardNumberDlg L411381 (slot loop:
+  //   flag0 → bare u8, flag1 → u8 + str; two slots).
+  registerAbsorb(dispatcher, 387, undefined, (r) => {
+    const parts: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const f = r.u8();
+      parts.push(f ? `flag1="${r.str()}"` : "flag0");
+    }
+    return `slots=[${parts.join(", ")}]`;
+  }, true, "ecardNum387");
+  // 325 = [str, str] — chat dispatch sub_4D27EA block L187036
+  //   (CNexonClubDlg branch).
+  registerAbsorb(dispatcher, 325, undefined, (r) => {
+    const a = r.str(), b = r.str();
+    return `str1="${a}" str2="${b}"`;
+  }, true, "clubCmd325");
+  // 326 = [u8, u8] — L197756 (dword_8D1930 table byte).
+  registerAbsorb(dispatcher, 326, undefined, (r) => {
+    const a = r.u8(), b = r.u8();
+    return `u8a=${a} u8b=${b}`;
+  }, true, "stagePair326");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0
