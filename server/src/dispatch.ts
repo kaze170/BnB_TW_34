@@ -1464,6 +1464,140 @@ export function registerLobbyHandlers(
   registerAbsorb(dispatcher, 359, undefined, (r) => `u32=${r.u32()}`, true, "stageAck359");
   // 363 = [u32] — CStage virtual L200171 (config map key25-gated tail).
   registerAbsorb(dispatcher, 363, undefined, (r) => `u32=${r.u32()}`, true, "stageData363");
+
+  // ── Batch B: social/guild region (sub_5AA..sub_5BC methods; guild
+  // dialogs over the lobby — "InviteUserToGuild" L399136; several are
+  // receive-driven families whose S→C push we never send). No stage
+  // attribution on the builders → ungated, like the other dialog traffic.
+  // ────────────────────────────────────────────────────────────────────
+  // 335 = [u8, u32] — sub_5BCCD0 L395650 (session-list check).
+  registerAbsorb(dispatcher, 335, undefined, (r) => {
+    const a = r.u8(), b = r.u32();
+    return `u8=${a} u32=${b}`;
+  }, true, "socialState335");
+  // 336 = [str, u32, u8, u8] — sub_5AA269 L381216 (session name from
+  //   dword_8D1810, trailing bytes constant 0).
+  registerAbsorb(dispatcher, 336, undefined, (r) => {
+    const a = r.str(), b = r.u32(), c = r.u8(), d = r.u8();
+    return `str="${a}" u32=${b} u8a=${c} u8b=${d}`;
+  }, true, "socialRow336");
+  // 337 = [u32, u16] — sub_5B5B42 L390149.
+  registerAbsorb(dispatcher, 337, undefined, (r) => {
+    const a = r.u32(), b = r.u16();
+    return `u32=${a} u16=${b}`;
+  }, true, "socialIdx337");
+  // 338 = tagged union — kind byte first (self-describing):
+  //   0 → [u32, str] (L390631); 1 → [u32, u32] (L390754);
+  //   2 → [u32, str, str] + kind4 → [u32, u32, str, str] (L392538);
+  //   3 → [u32, u32] (L392655).
+  registerAbsorb(dispatcher, 338, undefined, (r) => {
+    const kind = r.u8();
+    const a = r.u32();
+    if (kind === 0) return `kind=0 u32=${a} str="${r.str()}"`;
+    if (kind === 2) return `kind=2 u32=${a} str1="${r.str()}" str2="${r.str()}"`;
+    if (kind === 4) {
+      const b = r.u32();
+      return `kind=4 u32a=${a} u32b=${b} str1="${r.str()}" str2="${r.str()}"`;
+    }
+    const b = r.u32();
+    return `kind=${kind} u32a=${a} u32b=${b}`;
+  }, true, "socialTag338");
+  // 339 = tagged union — 0/1 → [u32, u16 count, count×str] (L387513/
+  //   L387550); 2 → [u32, str, u16] (L389175); 3 → [u32, str] (L389102).
+  registerAbsorb(dispatcher, 339, undefined, (r) => {
+    const kind = r.u8();
+    const a = r.u32();
+    if (kind === 0 || kind === 1) {
+      const n = r.u16();
+      const items: string[] = [];
+      for (let i = 0; i < n; i++) items.push(r.str());
+      return `kind=${kind} u32=${a} count=${n} items=[${items.join(", ")}]`;
+    }
+    if (kind === 2) return `kind=2 u32=${a} str="${r.str()}" u16=${r.u16()}`;
+    return `kind=${kind} u32=${a} str="${r.str()}"`;
+  }, true, "socialList339");
+  // 340 = [str, u32] ×2 (L392452/L399730).
+  registerAbsorb(dispatcher, 340, undefined, (r) => {
+    const a = r.str(), b = r.u32();
+    return `str="${a}" u32=${b}`;
+  }, true, "socialName340");
+  // 341 = [str, u32] — L393628.
+  registerAbsorb(dispatcher, 341, undefined, (r) => {
+    const a = r.str(), b = r.u32();
+    return `str="${a}" u32=${b}`;
+  }, true, "socialAsk341");
+  // 342 = [str, str] — L384356.
+  registerAbsorb(dispatcher, 342, undefined, (r) => {
+    const a = r.str(), b = r.str();
+    return `str1="${a}" str2="${b}"`;
+  }, true, "socialPair342");
+  // 343 = [str] or [str, str] (L395294 single-str under the ≥4 guard;
+  //   L381287 two-str) → lenient second str.
+  registerAbsorb(dispatcher, 343, undefined, (r) => {
+    const a = r.str();
+    const b = r.remaining > 0 ? r.str() : undefined;
+    return `str1="${a}"${b !== undefined ? ` str2="${b}"` : ""}`;
+  }, false, "socialTxt343");
+  // 344 = [u32, str] — L393465.
+  registerAbsorb(dispatcher, 344, undefined, (r) => {
+    const a = r.u32(), b = r.str();
+    return `u32=${a} str="${b}"`;
+  }, true, "socialReq344");
+  // 345 = [u32, u32, u32] ×2 (L393358/L393806, trailing constant 10).
+  registerAbsorb(dispatcher, 345, undefined, (r) => {
+    const a = r.u32(), b = r.u32(), c = r.u32();
+    return `u32a=${a} u32b=${b} u32c=${c}`;
+  }, true, "socialNum345");
+  // 346 = [u32, u32, u32] ×2 (L385316/L387681, trailing constant 12).
+  registerAbsorb(dispatcher, 346, undefined, (r) => {
+    const a = r.u32(), b = r.u32(), c = r.u32();
+    return `u32a=${a} u32b=${b} u32c=${c}`;
+  }, true, "socialCmd346");
+  // 347 = [str, u32, (u32)] — the 356→347 re-id sequence (L386733-49,
+  //   L387467-82: send 356 [u32], re-id via sub_5FDBE8 (cursor reset),
+  //   then [str, u32, u32]) vs the standalone L386480 [str, u32] →
+  //   lenient second u32.
+  registerAbsorb(dispatcher, 347, undefined, (r) => {
+    const a = r.str(), b = r.u32();
+    const c = r.remaining > 0 ? r.u32() : undefined;
+    return `str="${a}" u32a=${b}${c !== undefined ? ` u32b=${c}` : ""}`;
+  }, false, "socialSel347");
+  // 348 = [str, u32] ×2 (L395401/L395578).
+  registerAbsorb(dispatcher, 348, undefined, (r) => {
+    const a = r.str(), b = r.u32();
+    return `str="${a}" u32=${b}`;
+  }, true, "socialStr348");
+  // 349 = [str, str] — L383313.
+  registerAbsorb(dispatcher, 349, undefined, (r) => {
+    const a = r.str(), b = r.str();
+    return `str1="${a}" str2="${b}"`;
+  }, true, "socialDlg349");
+  // 350 = [str, u32] ×3 (L391555/L399549/L399821).
+  registerAbsorb(dispatcher, 350, undefined, (r) => {
+    const a = r.str(), b = r.u32();
+    return `str="${a}" u32=${b}`;
+  }, true, "socialSend350");
+  // 352 = [u32, u8, str] — L386348.
+  registerAbsorb(dispatcher, 352, undefined, (r) => {
+    const a = r.u32(), b = r.u8(), c = r.str();
+    return `u32=${a} u8=${b} str="${c}"`;
+  }, true, "socialQ352");
+  // 353 = [str, str] — L399525.
+  registerAbsorb(dispatcher, 353, undefined, (r) => {
+    const a = r.str(), b = r.str();
+    return `str1="${a}" str2="${b}"`;
+  }, true, "socialMsg353");
+  // 354 = [str, str, u32, u32] — L399116 (guild invite: name +
+  //   this+2133 + two dword_8D1810 lookups; "InviteUserToGuild" box).
+  registerAbsorb(dispatcher, 354, undefined, (r) => {
+    const a = r.str(), b = r.str(), c = r.u32(), d = r.u32();
+    return `str1="${a}" str2="${b}" u32a=${c} u32b=${d}`;
+  }, true, "guildInvite354");
+  // 355 = [str] — L397994.
+  registerAbsorb(dispatcher, 355, undefined, (r) => `str="${r.str()}"`, true, "socialOne355");
+  // 356 = [u32] — twin sequence heads (L386733/L387467, session index;
+  //   each is followed by the re-id to 347).
+  registerAbsorb(dispatcher, 356, undefined, (r) => `u32=${r.u32()}`, true, "socialIdx356");
   // 67 = room-detail request (§13.8): `u16 roomNo, u32 sessionId` — sent by
   // lobby command 2600+i (`sub_4E3EEB`, L202648) and the row action in
   // `sub_4E70F2` (L205509). Pairs with S→C 86 (`sub_4E51B3`, L203674): code 0

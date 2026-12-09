@@ -4771,6 +4771,75 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("batch B: social/guild 335-356 parse (ungated; unions + lenient tails)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(335, (w) => w.u8(1).u32(2));
+      client.sendPacket(336, (w) => w.str("room").u32(5).u8(6).u8(0));
+      client.sendPacket(337, (w) => w.u32(9).u16(10));
+      client.sendPacket(338, (w) => w.u8(0).u32(1).str("x"));
+      client.sendPacket(338, (w) => w.u8(4).u32(2).u32(3).str("p").str("q"));
+      client.sendPacket(339, (w) => w.u8(1).u32(4).u16(2).str("aa").str("bb"));
+      client.sendPacket(339, (w) => w.u8(2).u32(5).str("nm").u16(7));
+      client.sendPacket(340, (w) => w.str("n").u32(8));
+      client.sendPacket(341, (w) => w.str("q").u32(9));
+      client.sendPacket(342, (w) => w.str("a").str("b"));
+      client.sendPacket(343, (w) => w.str("only"));
+      client.sendPacket(343, (w) => w.str("one").str("two"));
+      client.sendPacket(344, (w) => w.u32(1).str("r"));
+      client.sendPacket(345, (w) => w.u32(1).u32(2).u32(10));
+      client.sendPacket(346, (w) => w.u32(3).u32(4).u32(12));
+      client.sendPacket(347, (w) => w.str("s").u32(5));
+      client.sendPacket(347, (w) => w.str("s").u32(6).u32(7));
+      client.sendPacket(348, (w) => w.str("t").u32(8));
+      client.sendPacket(349, (w) => w.str("d1").str("d2"));
+      client.sendPacket(350, (w) => w.str("f").u32(9));
+      client.sendPacket(352, (w) => w.u32(10).u8(1).str("qq"));
+      client.sendPacket(353, (w) => w.str("m1").str("m2"));
+      client.sendPacket(354, (w) => w.str("inv").str("guild").u32(11).u32(12));
+      client.sendPacket(355, (w) => w.str("one"));
+      client.sendPacket(356, (w) => w.u32(13));
+      await Bun.sleep(150);
+      expect(lines.some((l) => l.includes("socialState335: u8=1 u32=2"))).toBe(true);
+      expect(lines.some((l) => l.includes('socialRow336: str="room" u32=5 u8a=6 u8b=0'))).toBe(true);
+      expect(lines.some((l) => l.includes("socialIdx337: u32=9 u16=10"))).toBe(true);
+      expect(lines.some((l) => l.includes('socialTag338: kind=0 u32=1 str="x"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialTag338: kind=4 u32a=2 u32b=3 str1="p" str2="q"'))).toBe(true);
+      expect(
+        lines.some((l) => l.includes("socialList339: kind=1 u32=4 count=2 items=[aa, bb]")),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes('socialList339: kind=2 u32=5 str="nm" u16=7'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialName340: str="n" u32=8'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialAsk341: str="q" u32=9'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialPair342: str1="a" str2="b"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialTxt343: str1="only"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialTxt343: str1="one" str2="two"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialReq344: u32=1 str="r"'))).toBe(true);
+      expect(lines.some((l) => l.includes("socialNum345: u32a=1 u32b=2 u32c=10"))).toBe(true);
+      expect(lines.some((l) => l.includes("socialCmd346: u32a=3 u32b=4 u32c=12"))).toBe(true);
+      expect(lines.some((l) => l.includes('socialSel347: str="s" u32a=5'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialSel347: str="s" u32a=6 u32b=7'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialStr348: str="t" u32=8'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialDlg349: str1="d1" str2="d2"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialSend350: str="f" u32=9'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialQ352: u32=10 u8=1 str="qq"'))).toBe(true);
+      expect(lines.some((l) => l.includes('socialMsg353: str1="m1" str2="m2"'))).toBe(true);
+      expect(
+        lines.some((l) => l.includes('guildInvite354: str1="inv" str2="guild" u32a=11 u32b=12')),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes('socialOne355: str="one"'))).toBe(true);
+      expect(lines.some((l) => l.includes("socialIdx356: u32=13"))).toBe(true);
+      // malformed tail on a strict one
+      client.sendPacket(340, (w) => w.str("n").u32(1).u8(2));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("socialName340: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);

@@ -2,8 +2,8 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 227-id census + 117 registered it is
-110 — round BY added the9 square-family absorbs 366/373/374/375/376/
+(round-N figure; against today's 227-id census + 138 registered it is
+89 — round BY added the9 square-family absorbs 366/373/374/375/376/
 378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
 the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
 CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
@@ -19,8 +19,9 @@ ungated) + shop-stage 81 [u16,u32] (ungated) + single-sites
 105/364/291/392/394 (all ungated; 106 = dead code, stays unregistered)
 + shop/market batch 298/320/324/327-333 (all ungated) + batch A
 (in-match 288-318 [13] incl. census-missed re-id 317, CStage-base
-287/306/357-363 ungated) → 117 registered / 110 unhandled; census
-itself +1 = 227 ids / 415 sites after the 317 backfill).
+287/306/357-363 ungated) + batch B social/guild 335-356 (ungated)
+→ 138 registered / 89 unhandled; census itself +1 = 227 ids / 415 sites
+after the 317 backfill).
 Each candidate was characterized from its build site; two fire inside flows
 the reference server already implements and were absorbed this round.
 
@@ -158,7 +159,7 @@ C. OPEN QUESTIONS
   * 106 = builder sub_4BB968 (L166564) is BARE and has ZERO callers and
     zero address references in CA.exe — dead code; this build can never
     send it, so no capture will ever show a trigger.
-- the 110-unhandled remainder (227 census − 117 registered, round BZ-cont
+- the 89-unhandled remainder (227 census − 138 registered, round BZ-cont
   recompute; extraction = registerAbsorb(dispatcher, id) + dispatcher.register
   (multiline) + logOnly(id), re-derived round BX = 52 unique, +9 square
   round BY = 61, +16 quest/profile/dialog/chat round BZ-cont = 77,
@@ -178,17 +179,16 @@ C. OPEN QUESTIONS
                                         position traffic our flows never
                                         trigger; 105 absorbed round BZ-cont,
                                         106 = dead code)
-    F. late 201-400 .................. 54  (258, 272-275, 277-286,
-                                        298-303, 312, 313, 335-350,
-                                        352-356, 369-372, 377, 383-387 —
-                                        social/game-range and misc late
-                                        traffic; absorbed: 366/373-376/
-                                        378-380/382 (BY), 321+37, 291/
-                                        364/392/394, shop/market 298/320/
-                                        324/327-333, batch A 287/288/289/
-                                        306-311/315/316/318/357-359/363;
-                                        317 was census-missing, absorbed
-                                        with batch A)
+    F. late 201-400 .................. 33  (258, 272-275, 277-286,
+                                        298-303, 312, 313, 369-372, 377,
+                                        383-387 — social/game-range and
+                                        misc late traffic; absorbed:
+                                        366/373-376/378-380/382 (BY),
+                                        321+37, 291/364/392/394,
+                                        shop/market 298/320/324/327-333,
+                                        batch A 287-318 + 357-359 + 363
+                                        (317 census-missed), batch B
+                                        335-350 + 352-356)
   E/F dominate: in-match, social, square/shop/market traffic our flows
   never trigger. Re-run this diff after any new flow is mapped.
 
@@ -255,7 +255,7 @@ L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
 Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
 (16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
-(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317) → 117 registered; the other15 re-id
+(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317 + batch B 21) → 138 registered; the other15 re-id
 ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
 273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
 no flow of ours builds their content.
