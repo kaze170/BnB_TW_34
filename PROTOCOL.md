@@ -1287,7 +1287,7 @@ effects — the builders only write local optimistic state):
 | 20 | `[str, str]` | chat-context pair — single site `sub_4CF61D` L184627 (`AD0` ×2: stored field-string at chat+10068, then the input `Src`), called only from `CChatStage::sub_4D0121` L185025/185044 — the chat family's VT+184 override (CChattingStage/CSessionStage +9 inherit; lobby/game/square/prepare/exchange each define their own). Send runs behind receive guard `a2 == 256 && a3 == 13` (a server push we never send) + local `sub_4986EC`/`sub_4CEF0A` checks; no pending flag written; `[16]` |
 | 37 | `[u8 state, u8 n, n×(str, u32), u8 b, u32 c]` | shop session-list upload — single site `sub_577B7D` L340061 (`CShopConnectionMan`): state = shop-object `this+8`, rows = lobby session names/ids (`sub_662288`/`sub_662268`), `b = this+28`, tail `u32 = dword_8D2A24+8`; triggered only by the **S→C 261** ok path (§13.7) we never push; `[10,11,12,16]` (the four `sub_4DBF05` wrapper stages: select `sub_5DEC5A`, lobby `sub_4E2BDF`, prepare `sub_4F898F`, chatting L191897) |
 | 321 | `[empty]` | bare companion sent inside 37's builder when shop-state `this+8 == 2` (L340085-92, no payload writes); same trigger/gate as 37 |
-| 70 | `[u8 kind, str]` | chat notice — three sites (kind 0 L185127 inside `sub_4D025E`, routed from `CChatStage::sub_4D27EA`'s id chain at L187058 = an S→C push response; kind 2 L186326 and kind 1 L186416 inside the chat-family virtual `sub_4D185E` — its wire id sits in an unmapped VT slot). Both triggers are pushes we never send; no pending written; `[11,12,16,17,18]` (the CChatStage dispatch chain) |
+| 70 | `[u8 kind, str]` | chat notice — three sites (kind 0 L185127 inside `CChatStage::sub_4D036A`, reached via the stage VT+280 call from `sub_4D025E` — i.e. the response to the **S→C 361** push, §13.22; `sub_4D025E` itself is the chain arm at L187058/59, **id 361**, not 70 — round 四類再盤點 #3 corrects the earlier attribution; kind 2 L186326 and kind 1 L186416 inside the chat-family virtual `sub_4D185E` — its wire id sits in an unmapped VT slot). Both triggers are pushes we never send; no pending written; `[11,12,16,17,18]` (the CChatStage dispatch chain, §13.22) |
 | 72 | `[u8, u8, u8, count×str]` | chat-instance report — single site `sub_4C2765` L173288; sends through the connection's +13/+14 channel-socket dispatchers (never our main socket), then re-ids the buffer to 16 via `sub_5FDBDA` → `sub_721200` which **resets the payload cursor** (`*(this+6)=0`) — the rewind is why the 16 absorb's `[u8 count, count×str]` shape is correct; ungated |
 | 74 | `[u8, u8]` | type/record state report — global helper `sub_67698A` L560413 (dword_91D134 game-type table), four callers across shop/profile/misc regions (L355867/L362967/L471361/L476653); ungated |
 | 81 | `[u16, u32]` | shop/market-stage state announce — twin sites `sub_584602` L350898 (CShopStageNew) + `sub_5DEEF0` L422698 (CUserMarketStage), both **id==100 handlers inside those stages' own tables** (L356836/L424493): read the incoming u16 stage code, guard `sub_4DAC0B`, build from `dword_8D1814` state, transition `sub_62F96A(...,v1)`. The CStage fall-through's id100 handler (`sub_4DBE0A`, §13.16) is the one our SQUARE_ENTRY push reaches; the shop/market handlers run only inside stages we never enter; ungated |
@@ -1581,3 +1581,71 @@ registered ids**: the `[13]` family 288/307/308/309/310/311/315/317/318 (positiv
 bringing send-coverage of the 230-id census to **230/230** (217 direct before this
 round). The seam changes no wire behavior; the gate itself stays proven by batch A's
 negative asserts (`expected 13`).
+
+### 13.22 Round 四類再盤點 #3 — CChatStage incoming chain (`sub_4D27EA`)
+
+**The dispatch**: `CChatStage::sub_4D27EA` (L186877) = the chat-stage incoming
+S→C router; inherited by `CSessionStage`/`CSlotStage`/`CChattingStage`, so it
+covers the lobby/prepare/chat/exchange stage set (`[11,12,16,17,18]` — the same
+gates the id70 absorb carries). Like the prepare router (§13.21) it reads the raw
+u16 id first (`sub_722920`, L186942) and routes by cumulative subtraction; the tail
+for unhandled ids is `CStage::sub_4E1393` (LABEL_107, L187297). Full decode
+(this round — none of these arms was documented before unless noted):
+
+**Branch `195 ≤ id ≤ 249`:**
+
+| id | handler | payload (reader order) |
+|---|---|---|
+| 226 | `sub_4C801D` | `[u8, u32]` |
+| 227 | `sub_4C7909` | `[u8]` |
+| 228 | `sub_4C7A0A` | `[u8]` |
+| 229 | `sub_4C7BDC` | `[u8]` |
+| 230 | `sub_4C7DAE` | `[u8]` |
+| 233 | `sub_4CA8CA` | `[u8, u8]` |
+| 234 | `sub_4C811E` | no direct reads (delegating/bare) |
+| 249 | `sub_4CC866` | `[str, u32, u32, u8]` |
+
+**Branch `id > 249`** (`v23 = id − 264`):
+
+| id | handler | payload (reader order) |
+|---|---|---|
+| 264 | in-chain + `sub_4CB8F4` | `[u8, u8]` pre-read → `sub_676B8C(dword_8D1AD0, …)` flag store, then `sub_4CB8F4` reads `[u8]` — the **lobby-flag fill** (the S→C side of the `lobbyFlag*` pair; our C→S 264/299/304 acks are registered logOnly) |
+| 266 | *(no arm)* | falls through to `CStage::sub_4E1393` |
+| 323 | in-chain | `[u8 flag]`; flag ≠ 0 → `[u32 count, count × game-id entries (sub_46F88D → CGameIdListDlg)]` → the game-id **search-results** push (count 0 → `NoSearchResult`); flag == 0 → `DbErrOrNotExistId` box. Its request pairing is **unidentified** (capture-blocked) |
+| 324 | in-chain | bare (no reads) → `CNexonClubDlg` confirm → client sends **C→S 325 `[str, str]`** (absorbed, batch C) |
+| 325 | in-chain | bare (no reads) → `ToggleItemUnlimited` UI notice |
+| 361 | `sub_4D025E` | `[u8, u8, str]` → `TimeGiftWinningMsg` box → stage VT+280 (signature matches `sub_4D036A`, the kind-0 sender) → client sends **C→S 70 `[u8 0, str]`** (absorbed) |
+
+**Branch `id ≤ 194`:**
+
+| id | handler | payload (reader order) |
+|---|---|---|
+| 17 | `sub_4D146C` | `[u32, u8]` |
+| 20 | `sub_4D1115` | `[u8]` |
+| 22 | `sub_4C81EB` (gated: `dword_8D1ACC+36/+172` both empty) | no direct reads |
+| 23 | `sub_4CFFF6` | `[u8]` |
+| 25 | `sub_4CB8F4` (via LABEL_106 — no pre-read, unlike 264) | `[u8]` |
+| 26 | `sub_4CD76B` | `[u8]` |
+| 27 | `sub_4C819D` | no direct reads |
+| 30 | `sub_4CBCAD` | `[u16, str]` |
+| 47 | `sub_4CC803` | no direct reads |
+| 55 | `sub_4C89B0` | `[u32 × 14]` (fixed record) |
+| 56 | `sub_4CD513` | `[u32, u32]` |
+| 74 | gated `sub_4DAC74(this)≠0` → `sub_4CE82E`, else `dword_8D89E8/EC==0` → `sub_4CDD43` | both: `[u8, u8, u32, str, u16, str, u8]` |
+| 76 | stage VT+344 | virtual target not decompiled |
+| 80 | `sub_4CAE54` | `[u8, u8]` |
+| 122 | `sub_4CD97D` | `[u8, u16, u16, u8]` |
+| 194 | `sub_4CED17` | `[u16, u8]` |
+
+Same-id-opposite-direction applies throughout (lesson 57): e.g. **C→S 74/76/80/122
+are absorbed census ids** while the table rows are their **S→C** twins.
+
+**Status**: every push *trigger* for this family is capture-blocked (server events:
+time-gift win, NexonClub prompt, search results, flag fills, UI notices) — so the
+reference server ships none of them and no absorb/test changed this round; the two
+response pairings it does surface (**361 → C→S 70**, **324 → C→S 325**) both land
+on already-absorbed ids. **Remaining unmapped incoming routers** (the next audit
+angle): `CGameStage::sub_524A9A` (L258126, stage 13), `CExchangeStage::sub_5C80FF`
+(L404096), `CShopStageNew::sub_58BD9E` (L356803), `CLoginStage(China)
+::sub_5D5D83/5D0E7A` (L415365/L411452), `CCreditStage::sub_4D8632` (L191936 —
+routes only S→C 7), plus the `CSessionStage::sub_4D9538` base (L192693).

@@ -13,7 +13,7 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
 
 ## Verification method (this round)
 
-1. **Census ↔ registered bijection**: `notes_c2s_census.txt` (227 ids) vs every
+1. **Census ↔ registered bijection**: `notes_c2s_census.txt` (230 ids — wave 3 +2/31/33) vs every
    registration form in `server/src/dispatch.ts` — `registerAbsorb(dispatcher, …)`,
    `register(…)`, `logOnly(…)`, multi-line tolerant. Result:
    `census − registered = ∅`, `registered − census = ∅`.
@@ -28,7 +28,7 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
 3. **Knob equality**: `config.test.ts` "full 32-knob object" (32 keys, +PREPARE_CLEAR wave 2) == README env
    table == hard-fail enum validation sites; `notes_hardcodes.txt` 4-class inventory
    re-verified.
-4. **Suite**: 227/0/5924, tsc 0.
+4. **Suite**: 234/0/6055, tsc 0 (waves 2–3 + round #2 added 7 tests).
 
 ---
 
@@ -82,7 +82,7 @@ No new hardcodes were introduced by batches E+F (absorbs are parse+log only).
 | U1 | **All S→C pushes** (the 20 knob-gated families in M3, incl. the new `PREPARE_CLEAR=none|280` → S→C 280 pending-clear after prepareCmd83, wave 2) | reference-server policy is a capture question; default `none` = absorb-only baseline | **by design** — knobs + silent tests shipped; flipping any knob is an operator decision, not a code gap. |
 | U2 | **Post-login game logic** (rooms/combat; PROTOCOL §12) | explicit standing scope decision | out of scope. |
 | U3 | **UDP transport** (`CSendPacketUDP` ids 2/4/7/8/9/10/11) | separate game transport, never in scope | out of scope. |
-| U4 | **id4 variant B parse** (D1) | no wire discriminator without a capture | residual — fails safe (malformed log), variant A parses. |
+| U4 | **id4 variant B parse** (D1) | no wire discriminator without a capture | **CLOSED (wave 2, same fix as D1)** — both variants parse (speculative A + `seek` + B, exact consumption); no residual. (This row predated wave 2 and wrongly said "variant A parses" only — corrected round 四類再盤點 #3.) |
 | U5 | **S→C 7 channel directive, S→C 12 status fill, square objects/positions + 350/354 triggers, stage-code 120/121 368 branches** | capture-verified field values required (PROTOCOL L1124/L1132/L1259) | capture-blocked — characterized, unpushed, documented. |
 | U6 | **TW `init.xml` contents** (D4) | ships outside CA.exe | external evidence needed. |
 
@@ -91,7 +91,7 @@ No new hardcodes were introduced by batches E+F (absorbs are parse+log only).
 ## What "竭盡所能做完" means against this state
 
 - **Everything derivable from the binary is done**: the C→S census is fully absorbed
-  (227/227, both directions of the set comparison empty), every registered shape was
+  (230/230, both directions of the set comparison empty), every registered shape was
   re-walked against its builder site (the wire-fidelity audit corrected 29/32/45/93/
   287/384; batch E/F shapes all derived this round), and the sweep for ids outside the
   census returns only documented non-packet/S→C sites.
@@ -108,8 +108,9 @@ No new hardcodes were introduced by batches E+F (absorbs are parse+log only).
   `Error` bypasses the malformed log path).
 
 Reproduce: `cd server && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/bun test`
-→ 227 pass / 0 fail / 5924 expects. Bijection check: census ids == registered ids
-(`registerAbsorb` + `register` + `logOnly`) == 227.
+→ 234 pass / 0 fail / 6055 expects. Bijection check: census ids == registered ids
+(`registerAbsorb` + `register` + `logOnly`) == 230; send-coverage (ids appearing in
+`sendPacket(id)`) == 230/230.
 
 Round 四類再盤點 #2 — two audit angles closed
 ==============================================
@@ -125,3 +126,27 @@ Round 四類再盤點 #2 — two audit angles closed
   combination driving vt+408 + trigger timing), so the gap was closed honestly
   via a documented `harness.peers` stage seam + targeted tests → **send-coverage
   230/230**, suite **234/0/6055**.
+
+Round 四類再盤點 #3 — chat-chain decode + citation/doc-consistency audit
+=========================================================================
+- **Angle A2 (S→C chains)**: `CChatStage::sub_4D27EA` (L186877) fully decoded →
+  **PROTOCOL §13.22**: 32 incoming S→C ids across three branches (195–249:
+  226–234/249; >249: 264/266/323/324/325/361; ≤194: 17/20/22/23/25/26/27/30/47/
+  55/56/74/76/80/122/194) with per-handler reader orders — **none was documented
+  before** (only S→C 22 had a receive-side note). Two response pairings surfaced
+  (361 → C→S 70 kind0; 324 → C→S 325) — both land on already-absorbed ids; every
+  push *trigger* is capture-blocked → no code change, correctly documented.
+  Remaining unmapped routers enumerated (game/exchange/shop/login/credit stages +
+  the `sub_4D9538` base) as the next angle.
+- **疑慮 fixes**: (a) the id70 row's citation was imprecise — L185127 lives in
+  `sub_4D036A` (reached via stage VT+280 from `sub_4D025E`), and the chain arm at
+  L187058 routes **id 361**, not 70 — row corrected; (b) U4 contradicted D1 (said
+  "variant A parses" only) — U4 marked CLOSED (wave 2 implemented both); (c) the
+  report's stale 227-ids/227-test numbers in the method + reproduce lines →
+  230/234.
+- **Citation audit**: the report's 15 line refs (L93/375/414/458/577/730-732/878/
+  880/1120/1124/1132/1198/1259) re-read against the current PROTOCOL — all still
+  point at the claimed content; no drift.
+- **Verification**: suite 234/0/6055 (unchanged — no code edits), tsc 0,
+  census 230 == 230 registered (both diffs ∅), send-coverage 230/230, 32 knobs,
+  HEAD pushed.
