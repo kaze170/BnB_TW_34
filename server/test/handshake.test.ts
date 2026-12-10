@@ -39,6 +39,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     postLobby: "none",
     roomJoin: "none",
     roomCreate: "none",
+    prepareClear: "none",
     roomList: "none",
     roomName: "Room",
     roomLeave: "none",
@@ -81,7 +82,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
   const refresher = createRosterRefresher(cfg.lobbyRoster, cfg.rosterGroup3, cfg.config30, peers, log);
   const squareBc = createSquareBroadcaster(cfg.squareJoin, cfg.config30, peers, log);
   registerPostLoginHandlers(dispatcher); // id389 (PROTOCOL.md §12.6)
-  registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
+  registerSlotStageHandlers(dispatcher, { prepareClear: cfg.prepareClear }); // C→S 85–104 (§13.12)
   registerLobbyHandlers(dispatcher, {
     postLobby: cfg.postLobby,
     roomJoin: cfg.roomJoin,
@@ -2220,6 +2221,61 @@ describe("ROOM_LIST push (id85 room-list slot fill, PROTOCOL.md §13.7/§13.10)"
     } finally {
       client.close();
       harness.stop();
+    }
+  });
+
+  test("PREPARE_CLEAR=280: prepareCmd83 answers S→C 280 [u8 0]; default stays silent", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby(
+      { roomJoin: "success", prepareClear: "280" },
+      log,
+    );
+    try {
+      await joinSeamRoom(harness, client);
+      client.sendPacket(83, (w) => {
+        w.str("RoomA");
+        w.str("pwd");
+        w.u8(1);
+        w.u8(2);
+      });
+      const p = await client.nextPacket();
+      expect(p.id).toBe(280);
+      expect(p.reader.u8()).toBe(0);
+      expect(lines.some((l) => l.includes("PREPARE_CLEAR=280 pushed S→C 280"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+    // default knob: the absorb logs but nothing is pushed
+    const d = captureLog();
+    const h2 = startHarness({ roomJoin: "success", postLogin: "id13" }, d.log);
+    try {
+      const { client: c2 } = await login([0, 0, 0, 0], { postLogin: "id13" }, d.log, h2);
+      expect((await c2.nextPacket()).id).toBe(13);
+      c2.sendPacket(314);
+      c2.sendPacket(64, (w) => w.u16(0));
+      c2.sendPacket(297);
+      const room = h2.rooms.create("Room5", "");
+      c2.sendPacket(76, (w) => {
+        w.u16(room!.slot);
+        w.u32(room!.sessionId);
+        w.str("");
+        w.u8(0);
+      });
+      expect((await c2.nextPacket()).id).toBe(83); // join success drains
+      c2.sendPacket(83, (w) => {
+        w.str("RoomB");
+        w.str("");
+      });
+      const raced = await Promise.race([
+        c2.nextPacket().then((q) => q.id),
+        Bun.sleep(150).then(() => null),
+      ]);
+      expect(raced).toBeNull(); // default PREPARE_CLEAR=none → no push
+      expect(d.lines.some((l) => l.includes('C→S 83 prepareCmd83: strA="RoomB"'))).toBe(true);
+      c2.close();
+    } finally {
+      h2.stop();
     }
   });
 
@@ -4945,6 +5001,246 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
       client.sendPacket(303, (w) => w.str("x").u8(1));
       await Bun.sleep(80);
       expect(lines.some((l) => l.includes("lobbyTxt303: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("batch E: profile/menu 107-159 (49 ids incl. unions 120/147/157)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(107, (w) => w.u16(1).u8(2).u32(3).u8(4).u8(5).u8(6).u8(0));
+      client.sendPacket(108, (w) => w.u8(1).u16(2).u8(3).u8(4).u8(5).u8(6).u16(7));
+      client.sendPacket(109, (w) => w.u16(1).u8(2).u8(3).u16(4));
+      client.sendPacket(110, (w) => w.u8(1).u8(2).u8(3).u8(4).u8(5).u8(6));
+      client.sendPacket(111, (w) => w.u8(1).u8(2).u8(3).u8(4).u8(5).u32(6).u32(7).u32(8).str("s"));
+      client.sendPacket(112, (w) => w.u8(1).u8(2).u8(3));
+      client.sendPacket(113, (w) => w.u8(1).u16(2).u16(3));
+      client.sendPacket(114, (w) => w.u16(1).u16(2).u16(2).u8(3).u8(4).u8(5).u8(6));
+      client.sendPacket(115, (w) => w.u16(1).u16(2));
+      client.sendPacket(116, (w) => w.u16(3).u16(4));
+      client.sendPacket(117, (w) => w.u16(5).u16(0).str("nm"));
+      client.sendPacket(118, (w) => w.u16(6).u8(1).u8(2).u8(3).u8(4).u8(5));
+      client.sendPacket(120, (w) => w.u16(3).u16(1).u32(2).u16(3).u16(4));
+      client.sendPacket(120, (w) => w.u16(2).u16(9));
+      client.sendPacket(120, (w) => w.u16(1).u16(5).u32(6).u16(7).u16(8));
+      client.sendPacket(121, (w) => w.u8(0).u16(1).u16(2).u8(3).u16(4));
+      client.sendPacket(122, (w) => w.u8(1).u8(2).u8(3).u8(4));
+      client.sendPacket(123, (w) => w.u8(1).str("note"));
+      client.sendPacket(124, (w) => w.u8(1).u8(2).u8(3));
+      client.sendPacket(126, (w) => w.u8(1).u8(2).u8(3).u8(4));
+      client.sendPacket(127, (w) => w.u8(1));
+      client.sendPacket(128, (w) => w.u8(2));
+      client.sendPacket(129, (w) => w.u8(1).u8(2).u8(3));
+      client.sendPacket(130, (w) => w.u8(1));
+      client.sendPacket(131, (w) => w.u8(1));
+      client.sendPacket(132, (w) => w.u16(1).u16(2).u8(2).u8(3).u8(4).u8(5).u8(6).u8(7).u8(8));
+      client.sendPacket(133, (w) => w.u8(2).u16(1).u16(2).u8(3).u16(4).u8(5).u8(6).u8(7).u8(8));
+      client.sendPacket(134, (w) => w.u8(2).u32(1).u32(2).u8(3).u8(4).u8(5).u8(6));
+      client.sendPacket(135, (w) => w.u8(1).u8(2).u8(3).u8(4).u8(5).u8(6).u16(7));
+      client.sendPacket(136, (w) => w.u32(1).u32(2).u32(3).u32(4).u32(5));
+      client.sendPacket(137, (w) => w.u16(1));
+      client.sendPacket(138, (w) => w.u16(2).u32(3));
+      client.sendPacket(139, (w) => w.u8(1).u8(2).u8(3).u8(4).u8(5).u8(6));
+      client.sendPacket(140, (w) => w.u8(1).u8(2).u8(3).u8(4).u8(5).u8(6).u8(1).u8(7).u8(8).u8(9));
+      client.sendPacket(141, (w) => w.u8(0));
+      client.sendPacket(142, (w) => w.u8(1).u8(2).u8(3));
+      client.sendPacket(143, (w) => w.u8(1).u8(2).u8(3).u8(4));
+      client.sendPacket(144, (w) => w.str("nm").u8(1).u8(2));
+      client.sendPacket(145, (w) => w.u8(1));
+      client.sendPacket(146, (w) => w.u8(1));
+      client.sendPacket(147, (w) => w.u8(3).u8(9));
+      client.sendPacket(147, (w) => w.u8(6).str("card"));
+      client.sendPacket(148, (w) => w.u8(1).u32(2).u8(3));
+      client.sendPacket(149, (w) => w.u8(1).u32(2).u8(0).u32(4294967295));
+      client.sendPacket(150, (w) => w.u8(1));
+      client.sendPacket(151);
+      client.sendPacket(154, (w) => w.u16(1).u16(0).u16(2).u16(3));
+      client.sendPacket(155, (w) => w.u16(1).u8(1).u8(2).u8(3).u8(4).u8(5).u8(6).u8(7).u8(8).u32(9));
+      client.sendPacket(156, (w) => w.u16(8).u16(1).u16(2));
+      client.sendPacket(157, (w) => w.u16(0).u16(1).u16(2));
+      client.sendPacket(157, (w) => w.u16(1).u16(2).u16(3).u16(4).u16(5).u16(6).u16(7).u16(8));
+      client.sendPacket(158);
+      client.sendPacket(159, (w) => w.u8(1).u16(2).u16(3));
+      await Bun.sleep(300);
+      expect(lines.some((l) => l.includes("msgCache107: u16=1 u8=2 u32=3 u8=4 u8=5 u8=6 flag=0x0"))).toBe(true);
+      expect(lines.some((l) => l.includes("msgRow108: fields=[1, 2, 3, 4, 5, 6, 7]"))).toBe(true);
+      expect(lines.some((l) => l.includes("selRow109: fields=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes("msgSix110: u8s=[1, 2, 3, 4, 5, 6]"))).toBe(true);
+      expect(lines.some((l) => l.includes('msgRich111: u8s=[1, 2, 3, 4, 5] u32s=[6, 7, 8] str="s"'))).toBe(true);
+      expect(lines.some((l) => l.includes("msgThree112: u8s=[1, 2, 3]"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepRow113: u8=1 u16a=2 u16b=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepList114: u16a=1 u16b=2 count=2 items=[(3, 4), (5, 6)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepPair115: u16a=1 u16b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepIdx116: u16a=3 u16b=4"))).toBe(true);
+      expect(lines.some((l) => l.includes('prepName117: u16a=5 u16b=0 str="nm"'))).toBe(true);
+      expect(lines.some((l) => l.includes("prepTag118: u16=6 u8s=[1, 2, 3, 4, 5]"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuKind120: kind=3 u16=1 u32=2 u16a=3 u16b=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuKind120: kind=2 u16=9"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuKind120: kind=1 u16=5 u32=6 u16a=7 u16b=8"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuRow121: fields=[0, 1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes("selFour122: u8s=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes('selNote123: u8=1 str="note"'))).toBe(true);
+      expect(lines.some((l) => l.includes("selThree124: u8s=[1, 2, 3]"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuFour126: u8s=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuOne127: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepOne128: u8=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("selTrio129: u8s=[1, 2, 3]"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuSet130: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("menuSet131: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("grid132: u16a=1 u16b=2 count=2 items=[(3, 4, 5), (6, 7, 8)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("grid133: count=2 u16a=1 u16b=2 u8=3 u16c=4 items=[(5, 6), (7, 8)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("grid134: count=2 u32a=1 u32b=2 items=[(3, 4), (5, 6)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("msgRow135: fields=[1, 2, 3, 4, 5, 6, 7]"))).toBe(true);
+      expect(lines.some((l) => l.includes("timeFive136: u32s=[1, 2, 3, 4, 5]"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiOne137: u16=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiPair138: u16=2 u32=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("grid139: u8=1 count=2 items=[(3, 4), (5, 6)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("grid140: u8=1 n1=2 pairs1=[(3, 4), (5, 6)] n2=1 pairs2=[(7, 8, 9)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("gridFlag141: u8=0"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiTrio142: u8s=[1, 2, 3]"))).toBe(true);
+      expect(lines.some((l) => l.includes("msgFour143: u8s=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes('uiNamed144: str="nm" u8a=1 u8b=2'))).toBe(true);
+      expect(lines.some((l) => l.includes("prepSel145: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepOne146: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepKind147: kind=3 u8=9"))).toBe(true);
+      expect(lines.some((l) => l.includes('prepKind147: kind=6 str="card"'))).toBe(true);
+      expect(lines.some((l) => l.includes("uiTime148: u8=1 u32=2 u8b=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("selState149: u8=1 u32a=2 u8b=0 u32b=4294967295"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiFlag150: u8=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiEmpty151: (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("selFour154: u16s=[1, 0, 2, 3]"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepWide155: u16=1 u8s=[1, 2, 3, 4, 5, 6, 7, 8] u32=9"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepKind156: u16s=[8, 1, 2]"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepList157: kind=0 u16s=[0, 1, 2]"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepList157: kind=1 u16s=[2, 3, 4] pairs=[(5, 6), (7, 8)]"))).toBe(true);
+      expect(lines.some((l) => l.includes("uiEmpty158: (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("prepIdx159: u8=1 u16a=2 u16b=3"))).toBe(true);
+      // malformed: strict count field over-run
+      client.sendPacket(115, (w) => w.u16(1).u16(2).u8(3));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("prepPair115: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("batch F: final A-group +106 — census 227/227 closes", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // id0 keepalive (subsequent frames; the first is consumed by
+      // connection.ts's login check)
+      client.sendPacket(0, (w) => w.u32(1).u32(2).u32(3).u32(4).u32(5).u32(6));
+      // [1]-gated login-dialog ids
+      client.sendPacket(3, (w) => w.str("note").u8(7));
+      client.sendPacket(3, (w) => w.str("plain"));
+      client.sendPacket(4, (w) => w.u8(2).str("a").str("b"));
+      client.sendPacket(5, (w) => w.u8(1).u32(2).u16(3));
+      client.sendPacket(106);
+      await Bun.sleep(150);
+      expect(lines.some((l) => l.includes("keepalive0: u32s=[1, 2, 3, 4, 5, 6]"))).toBe(true);
+      expect(lines.some((l) => l.includes('loginNote3: str="note" u8=7'))).toBe(true);
+      expect(lines.some((l) => l.includes('loginNote3: str="plain"'))).toBe(true);
+      expect(lines.some((l) => l.includes('loginPair4: kind=2 str1="a" str2="b"'))).toBe(true);
+      expect(lines.some((l) => l.includes("loginCfg5: u8=1 u32=2 u16=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("deadEmpty106: (empty)"))).toBe(true);
+      // (264/299/304 acks are logOnly — covered by their lobby tests)
+      // fail-safes (while still at login stage 1): id4 variant B →
+      // malformed; id0 odd tail → malformed
+      client.sendPacket(4, (w) => w.str("only-one"));
+      client.sendPacket(0, (w) => w.u32(1).u32(2).u8(3));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("loginPair4: malformed"))).toBe(true);
+      expect(lines.some((l) => l.includes("keepalive0: malformed"))).toBe(true);
+      // lobby-stage id6 after C→S 389
+      await toLobby(client);
+      client.sendPacket(6, (w) => w.u8(1).str("slot"));
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes('lobbyAsk6: u8=1 str="slot"'))).toBe(true);
+      // e-card id10 (ungated) parses anywhere
+      client.sendPacket(10, (w) => w.str("x"));
+      client.sendPacket(10);
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes('ecardNote10: str="x"'))).toBe(true);
+      expect(lines.some((l) => l.includes("ecardNote10: (empty)"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("id4 variant B [str×5, u8] parses; id107 strict shape with 0x20 tail", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // variant B: five strings + trailing u8 (L160251 dialog-choice path)
+      client.sendPacket(4, (w) => {
+        w.str("a");
+        w.str("b");
+        w.str("c");
+        w.str("d");
+        w.str("e");
+        w.u8(9);
+      });
+      await Bun.sleep(100);
+      expect(
+        lines.some((l) =>
+          l.includes('loginPair4: variantB strs=["a", "b", "c", "d", "e"] u8=9'),
+        ),
+      ).toBe(true);
+      // id107 base shape (flag without 0x20): u16,u8,u32,u8,u8,u8,flag
+      client.sendPacket(107, (w) => {
+        w.u16(7);
+        w.u8(1);
+        w.u32(2);
+        w.u8(3);
+        w.u8(4);
+        w.u8(5);
+        w.u8(0x01);
+      });
+      await Bun.sleep(80);
+      expect(
+        lines.some((l) =>
+          l.includes("msgCache107: u16=7 u8=1 u32=2 u8=3 u8=4 u8=5 flag=0x1"),
+        ),
+      ).toBe(true);
+      // id107 with the 0x20 conditional tail: u8,u8,u8,u16
+      client.sendPacket(107, (w) => {
+        w.u16(7);
+        w.u8(1);
+        w.u32(2);
+        w.u8(3);
+        w.u8(4);
+        w.u8(5);
+        w.u8(0x21); // 0x20 set → tail follows
+        w.u8(6);
+        w.u8(7);
+        w.u8(8);
+        w.u16(9);
+      });
+      await Bun.sleep(80);
+      expect(
+        lines.some((l) =>
+          l.includes("msgCache107: u16=7 u8=1 u32=2 u8=3 u8=4 u8=5 flag=0x21 extra=[6, 7, 8, 9]"),
+        ),
+      ).toBe(true);
+      // truncated tail → malformed (strict now)
+      client.sendPacket(107, (w) => {
+        w.u16(7);
+        w.u8(1);
+        w.u32(2);
+        w.u8(3);
+        w.u8(4);
+        w.u8(5);
+        w.u8(0x21);
+        w.u8(6); // incomplete tail
+      });
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("msgCache107: malformed"))).toBe(true);
     } finally {
       client.close();
       harness.stop();

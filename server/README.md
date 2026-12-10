@@ -14,7 +14,7 @@ reverse-engineering findings in [`../PROTOCOL.md`](../PROTOCOL.md).
 cd server
 npm install                 # installs typescript@7.1.1-rc, bun@1.4.5, @types/bun
 npm run extract-sbox        # regenerates src/crypto/sboxTable.ts from ../CA.exe
-npm test                    # bun test — 225 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (31 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + square C→S family 366/373–380/382 absorbs + auto-join reply knob + square join 330/331 push + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup + round BZ-cont quest/profile/dialog/chat absorbs 43/44/65/68/293/295/296/29/32/34/35/36/45/16/39/47 + instance-name 22 + chat-pair 20 + shop upload 37/321 + chat C-group 70/72/74 + shop-stage 81 + single-sites 105/364/291/392/394 + shop/market 298/320/324/327-333 + batch A 287-318/357-363/317 + batch B 335-356 + batch C 325/326/369-372/377/383-387 + batch D 258/272-286/300-303/312/313)
+npm test                    # bun test — 230 tests (crypto vectors + full TCP handshake + id4 login result + invite21/userSelect71/heartbeat13/crashInfo7/crashDump8 absorbs + POST_LOGIN + POST_LOBBY + ROOM_JOIN (3× 76 shapes + validation) + ROOM_CREATE (registry) + id0 timeout + stage scopes + ROOM_LIST (seed/list/broadcast + 88/89 member/deletion triggers) + ROOM_LEAVE + quick-join 77→84 + lobby-arrival 78 vacate + room-detail 67→86 + state-sync/click absorb 73/80/66 + profile-visit292 + squareAutoJoin391 + sessionClick305 + prepareCmd83 absorbs + slot-stage absorb 85–104 + strategy-shaped room-success 75/82/83/84/86 + lobby roster 64→72 + invite relay 21→24 + profile answer 66→73 + roster-refresh 316 push + lobby-state field map 78 + channel-table push 79/10 + env config validation (32 knobs) + group3 240 push + config(30) form + square entry 100→368 + square player list 328/367 + square C→S family 366/373–380/382 absorbs + auto-join reply knob + square join 330/331 push + group-2 page 79→69 + room registry units + slot-push builders + disconnect cleanup + round BZ-cont quest/profile/dialog/chat absorbs 43/44/65/68/293/295/296/29/32/34/35/36/45/16/39/47 + instance-name 22 + chat-pair 20 + shop upload 37/321 + chat C-group 70/72/74 + shop-stage 81 + single-sites 105/364/291/392/394 + shop/market 298/320/324/327-333 + batch A 287-318/357-363/317 + batch B 335-356 + batch C 325/326/369-372/377/383-387 + batch D 258/272-286/300-303/312/313 + batch E 107-159 + batch F 0/3/4/5/6/10/106)
 npm run typecheck           # tsc --noEmit (TypeScript 7.1.1-rc)
 ```
 
@@ -55,6 +55,7 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
 | `SQUARE_ENTRY` | `none` | square entry (PROTOCOL.md §13.16, round Y): `none` = no push; `id100` = after the POST_LOGIN block push S→C 100 `[u16 20]` (stage directive — `sub_4DBE0A` ignores any other value) → the client builds `CSquareStage` and answers **C→S 368 `[empty]`**, absorbed as `squareArrival368` (ungated, strict; vacates room membership like `lobbyArrival78` and sets `clientStage = 20`). Combine with POST_LOGIN: `none`+`id100` = login → square, `id13`+`id100` = lobby → square. **On the 368 arrival the server answers S→C 328 square player list** (stage-20 occupants, §13.17) and absorbs the **C→S 367** ack (gate `[20]`). The join-broadcast to existing occupants now ships behind `SQUARE_JOIN=push` (round BY, §13.17 — S→C 330/331 with stable slot idxs); square objects/positions and the stage-code 120/121 368 paths stay capture-needed |
 | `SQUARE_AUTOJOIN_REPLY` | `none` | C→S 391 auto-join answer (PROTOCOL.md §13.16, round BY): `none` = absorb-only (unchanged); `375`/`376` = reply S→C `<id> [u8 0]`, the two evidenced results (both clear the client's pending flag `this+3053`; code0 → `NoEmptySlot` / `CantFindEmptyRoom` box). The reference server has no square room model, so only the code-0 failure form applies; which box the real TW server picks for a given state is capture-blocked |
 | `SQUARE_JOIN` | `none` | square join-broadcast (PROTOCOL.md §13.17, round BY): `none` = silent (the round-Z default); `push` = on a stage-20 entry push **S→C 330** `[u16 idx, 328-entry]` (byte-exact upsert — handler `sub_5F0878` runs the same `sub_5EF80B` the 328 loop uses) to the other stage-20 peers, and on a stage-20 leave/disconnect push **S→C 331** `[u16 idx]` (handler `sub_5EAE0D` destroys the slot) to the remaining ones. Idx = a stable per-occupant square slot (first-free, `Connection.squareIdx`, freed on leave) so cached peer lists stay coherent across churn; the real server's event timing stays capture-blocked, this ships the evidenced analog |
+| `PREPARE_CLEAR` | `none` | C→S 83 prepare-command pending-clear (PROTOCOL.md §13.12): `none` = absorb-only (the asserted-silent baseline); `280` = after every parsed prepareCmd83 push **S→C 280 `[u8 0]`** — the evidenced clear (handler `sub_4F8A00`: code 0 → `this+2555 := 0` + VT+412 idle). Whether the TW server actually answers 280 to create-room is capture-open → default `none` |
 | `ID0_TIMEOUT_MS` | `10000` | ms the server waits for the first C→S id0 after the greeting (PROTOCOL.md §10 item 2); `0` disables the timeout; must be ≥ 0 |
 | `ADVERTISED_HOST` | `127.0.0.1` | IPv4 address put into the server list |
 | `DB_PATH` | `data/bnb.sqlite` | SQLite file (accounts scaffold + login attempts) |
@@ -68,7 +69,7 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   (sub_6F2360..6F2590), chunk masks (sub_6F2900/6F2AB0), S-box inverses (CA.exe 0x4CE480).
 - **frames** (`frame.test.ts`): greeting frame bytes, d2/d3 stamp+CRC encode/decode,
   masked payload primitives.
-- **config validation** (`config.test.ts`, rounds X/Y): the full 31-knob default
+- **config validation** (`config.test.ts`, rounds X/Y): the full 32-knob default
   object, every enum/range/integer rejection path with its exact error message,
   valid edge values (`CHANNEL_TABLE=id79|id10`, `SQUARE_ENTRY=id100`, `SQUARE_AUTOJOIN_REPLY=375|376`, `SQUARE_JOIN=push`,
   `SEND_ID67` variants, `ROW=15`, timeout 0), empty-string fallbacks, and a
@@ -167,8 +168,8 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   behind `SQUARE_AUTOJOIN_REPLY` (default none).
 - **census-gap triage + two more absorbs** (round N): diffing
   [`notes_c2s_census.txt`](../notes_c2s_census.txt) (183 C→S ids at round N — 227 after round Q's ids 2–63 backfill + round BY-cont's re-id sweep + round BZ-cont's 317 backfill) against the
-  dispatcher found 146 unhandled ids at round N (56 against today's
-  227-id census + 171 registered — the9 square-family absorbs of round BY
+  dispatcher found 146 unhandled ids at round N (0 against today's
+  227-id census + 227 registered — the9 square-family absorbs of round BY
   + the round BY-cont census re-id fix + the round BZ-cont quest/profile/
   dialog/chat absorbs))
   — characterized in
@@ -365,15 +366,12 @@ Configuration (environment variables, see `src/config.ts`; the 4-class hardcode 
   369/370/372) and **9 backfill sites** (68/154/156/345/347) were missing;
   census now = **226 ids / 414 sites**; round BZ-cont then absorbed the 16
   reachable ids of that set (43/44 quest, 65/68/293/295/296 MyPage, 29/32/
-  34/35/36/45 login dialogs, 16/39/47 chat/permission — §13.18) → **171
-  registered / 56 unhandled** (round BZ-cont also absorbed instance-name
-  22, chat-pair 20, shop 37/321, chat C-group 70/72/74, shop-stage 81,
-  single-sites 105/364/291/392/394, the shop/market batch
-  298/320/324/327-333, batch A's in-match/CStage 17 — incl. the
-  census-missed re-id 317 — batch B's social/guild 335-356, batch C's
-  square-cache/straggler set, and batch D's final F stragglers (F now
-  closed; the56 = the login A6 + profile/menu E50 groups); 106 is dead
-  code, never registered by design);
+  34/35/36/45 login dialogs, 16/39/47 chat/permission — §13.18) → **227
+  registered / 0 unhandled — the full census is absorbed** (round
+  BZ-cont batches A-F: in-match/CStage, social/guild, square-cache, F
+  stragglers, profile/menu 107-159, and the login A-group incl.
+  dead-106 registered for completeness; 264/299/304 were already
+  logOnly as lobbyFlag*);
   families + sites itemized in
   `notes_census_gaps.txt`.
   UDP-side ids 2/4/7/8/9/10/11 on `CSendPacketUDP` are the separate game

@@ -26,7 +26,7 @@
   `69 00 0b 00 00 00 00 22 00 00 00 00 00 00` — boot-smoke verified (BR);
   layout PROTOCOL.md §3.1 (stamp, BE16 P, payload, no CRC, degree 0).
 
-## 2. Knobbed — 31 env settings (README.md L31-60 table; round BY +SQUARE_AUTOJOIN_REPLY, +SQUARE_JOIN)
+## 2. Knobbed — 32 env settings (README.md knob table; round BY +SQUARE_AUTOJOIN_REPLY, +SQUARE_JOIN; round BZ-cont wave 2 +PREPARE_CLEAR)
 - config.ts env call sites: 30 unique keys — set equality holds:
   config.ts keys == README table keys (both 30, diff = {}).
   (Round-BW shorthand "env31" = then-29 calls + the 2 `process.env`
@@ -37,7 +37,8 @@
 - First two reads ROW (L301) and SERVER_LIST (L303) are still knobs
   (row = greeting S-box row; SERVER_LIST noop|self).
 - Knob-default baseline test: server/test/config.test.ts asserts all 30
-  defaults (test name "defaults: the full 31-knob object").
+  defaults (test name "defaults: the full 32-knob object"); KNOB_KEYS ↔ README
+- table 1:1 guard asserts 32 = 32 (round BZ-cont wave 2).
 
 ## 3. Behavioral analogs — asserted silent (behavioral baselines)
 - server/test/handshake.test.ts:

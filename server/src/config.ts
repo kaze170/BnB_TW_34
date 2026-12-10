@@ -158,6 +158,7 @@
  *                                 two failure boxes the real TW server picks for a
  *                                 given state is capture-blocked.
  *   SQUARE_JOIN          none | push                      (default none — PROTOCOL.md §13.17)
+ *   PREPARE_CLEAR        none | 280                        (default none — §13.12 pending-clear)
  *                        none   → no square presence broadcast (368/328 still flow)
  *                        push   → square join-broadcast (round BY, §13.17): stable per-
  *                                 occupant slot idx (first-free, freed on leave); on a
@@ -177,6 +178,15 @@ export type PostLoginPush = "none" | "id13" | "id381";
 export type PostLobbyPush = "none" | "id73";
 export type RoomJoinMode = "none" | "success" | "fail";
 export type RoomCreateMode = "none" | "success" | "fail";
+/**
+ * C→S 83 prepare-command pending-clear (PROTOCOL.md §13.12): the client's
+ * send latches `this+2555`; the evidenced clear is S→C 280 `[u8 code]`
+ * (code 0 → clear + VT+412 idle, sub_4F8A00). Whether the TW server
+ * actually answers is capture-open → default `none` (log-only, the
+ * asserted-silent baseline); `280` pushes `[u8 0]` after every parsed
+ * prepareCmd83.
+ */
+export type PrepareClearMode = "none" | "280";
 export type RoomListMode = "none" | "single" | "multi";
 export type RoomLeaveMode = "none" | "id156";
 /**
@@ -280,6 +290,7 @@ export interface ServerConfig {
   postLobby: PostLobbyPush;
   roomJoin: RoomJoinMode;
   roomCreate: RoomCreateMode;
+  prepareClear: PrepareClearMode;
   roomList: RoomListMode;
   roomName: string;
   roomLeave: RoomLeaveMode;
@@ -398,6 +409,10 @@ export function loadConfig(): ServerConfig {
   if (squareJoin !== "none" && squareJoin !== "push") {
     throw new Error("SQUARE_JOIN must be none|push");
   }
+  const prepareClear = envStr("PREPARE_CLEAR", "none");
+  if (prepareClear !== "none" && prepareClear !== "280") {
+    throw new Error("PREPARE_CLEAR must be none|280");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -415,6 +430,7 @@ export function loadConfig(): ServerConfig {
     postLobby: postLobby as PostLobbyPush,
     roomJoin: roomJoin as RoomJoinMode,
     roomCreate: roomCreate as RoomCreateMode,
+    prepareClear: prepareClear as PrepareClearMode,
     roomList: roomList as RoomListMode,
     roomName: envStr("ROOM_NAME", "Room"),
     roomLeave: roomLeave as RoomLeaveMode,

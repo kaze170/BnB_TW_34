@@ -104,6 +104,14 @@ export class PayloadReader {
     return this.pos;
   }
 
+  /** Rewind to an absolute position — speculative two-hypothesis parses. */
+  seek(pos: number): void {
+    if (pos < 0 || pos > this.data.length) {
+      throw new PayloadError(`seek out of bounds: ${pos} not in 0..${this.data.length}`);
+    }
+    this.pos = pos;
+  }
+
   get remaining(): number {
     return this.data.length - this.pos;
   }

@@ -39,7 +39,7 @@ const squareBc = createSquareBroadcaster(cfg.squareJoin, cfg.config30, peers, lo
 // Handlers for the mapped post-login protocol (PROTOCOL.md §12: id389 lobby-enter)
 // and the lobby-entry sequence (PROTOCOL.md §13: 314/64/79/299/297/…).
 registerPostLoginHandlers(dispatcher);
-registerSlotStageHandlers(dispatcher); // C→S 85–104 (§13.12)
+registerSlotStageHandlers(dispatcher, { prepareClear: cfg.prepareClear }); // C→S 85–104 (§13.12)
 registerLobbyHandlers(dispatcher, {
   postLobby: cfg.postLobby,
   roomJoin: cfg.roomJoin,

@@ -1,0 +1,132 @@
+== re-id region full L242030-242430 ==
+242038:       sub_5FDBE8(v5, 143);
+242189:         sub_5FDBE8(a1 + 50, 107);
+242258:         sub_5FDBE8(v6, 111);
+242299:         sub_5FDBE8(v6, 112);
+242327:       sub_5FDBE8(v5, 121);
+242356:       sub_5FDBE8(v5, 110);
+242384:       sub_5FDBE8(v5, 108);
+242415:       sub_5FDBE8(v5, 135);
+
+== 133 site L252501-252530 ==
+252501:       CSendPacket::possible_ctor_or_dtor_3(v12, 133);
+252503:       CSendPacketBase::sub_720A40(v12, v10);
+252504:       CSendPacketBase::sub_720A60(v12, a5);
+252505:       CSendPacketBase::sub_720A60(v12, a4);
+252506:       CSendPacketBase::sub_720A40(v12, a2);
+252507:       CSendPacketBase::sub_720A60(v12, a9);
+252508:       for ( i = 0; i < v10; ++i )
+252510:         CSendPacketBase::sub_720A40(v12, *(unsigned __int8 *)(v14[0] + 8 * i + 4));
+252511:         CSendPacketBase::sub_720A40(v12, *(unsigned __int8 *)(v14[0] + 8 * i));
+252513:       CSendPacket::sub_5FDCA3(v12);
+
+== 134 site L290121-290145 ==
+290121:       CSendPacket::possible_ctor_or_dtor_3(v9, 134);
+290123:       CSendPacketBase::sub_720A40(v9, v12);
+290125:       CSendPacketBase::sub_720A80(v9, v6);
+290127:       CSendPacketBase::sub_720A80(v9, v7);
+290128:       for ( i = 0; i < v5; ++i )
+290130:         CSendPacketBase::sub_720A40(v9, *(unsigned __int8 *)(v11[0] + 8 * i + 4));
+290131:         CSendPacketBase::sub_720A40(v9, *(unsigned __int8 *)(v11[0] + 8 * i));
+290133:       CSendPacket::sub_5FDCA3(v9);
+
+== 139 site L244629-244655 ==
+244629:     CSendPacket::possible_ctor_or_dtor_3(v5, 139);
+244632:     CSendPacketBase::sub_720A40(v5, a2);
+244633:     CSendPacketBase::sub_720A40(v5, v6);
+244636:       for ( i = v6; i != 0; --i )
+244638:         CSendPacketBase::sub_720A40(v5, *(unsigned __int8 *)(v4 + *(_DWORD *)(v3 + *(this + 40)) + 4));
+244639:         CSendPacketBase::sub_720A40(v5, *(unsigned __int8 *)(v4 + *(_DWORD *)(v3 + *(this + 40)) + 8));
+244643:     CSendPacket::sub_5FDCA3(v5);
+
+== 140 site L272997-273025 ==
+272997:       CSendPacket::possible_ctor_or_dtor_3(v22, 140);
+272999:       CSendPacketBase::sub_720A40(v22, a6);
+273001:       CSendPacketBase::sub_720A40(v22, v20);
+273006:           CSendPacketBase::sub_720A40(v22, *(unsigned __int8 *)(v24 + 8 * v7 + 4));
+273007:           CSendPacketBase::sub_720A40(v22, *(unsigned __int8 *)(v24 + 8 * v7++));
+273009:         while ( v7 < v20 );
+273014:       CSendPacketBase::sub_720A40(v22, (v27[0] - (int)v26) >> 4);
+273015:       for ( j = v26; j != (unsigned __int8 *)v27[0]; j += 16 )
+273017:         CSendPacketBase::sub_720A40(v22, j[8]);
+273018:         CSendPacketBase::sub_720A40(v22, *j);
+273019:         CSendPacketBase::sub_720A40(v22, j[4]);
+273021:       CSendPacket::sub_5FDCA3(v22);
+
+== 147 sites L285423-285480 ==
+285423:   CSendPacket::possible_ctor_or_dtor_3(v1, 147);
+285425:   CSendPacketBase::sub_720A40(v1, 3);
+285426:   CSendPacketBase::sub_720A40(v1, a1);
+285427:   CSendPacket::sub_5FDCA3(v1);
+285464:   CSendPacket::possible_ctor_or_dtor_3(v1, 147);
+285466:   CSendPacketBase::sub_720A40(v1, 6);
+285467:   CSendPacketBase::sub_720AD0(v1, a1);
+285468:   CSendPacket::sub_5FDCA3(v1);
+
+== 149 sites L58007-58075 ==
+58007:       CSendPacket::possible_ctor_or_dtor_3(v16, 149);
+58009:       CSendPacketBase::sub_720A40(v16, v7);
+58049:     while ( v5 < v17 );
+58054:       CSendPacket::possible_ctor_or_dtor_3(v16, 149);
+58056:       CSendPacketBase::sub_720A40(v16, v7);
+58062:         CSendPacketBase::sub_720A80(v16, v8);
+58063:         CSendPacketBase::sub_720A40(v16, 0);
+58064:         CSendPacketBase::sub_720A80(v16, -1);
+58065:         CSendPacket::sub_5FDCA3(v16);
+
+== 155 site L307348-307375 ==
+307348:         CSendPacket::possible_ctor_or_dtor_3(v29, 155);
+307351:         CSendPacketBase::sub_720A60(v29, v17);
+307353:         CSendPacketBase::sub_720A40(v29, v18 / 40);
+307355:         CSendPacketBase::sub_720A40(v29, v19 / 40);
+307356:         CSendPacketBase::sub_720A40(v29, 9);
+307357:         CSendPacketBase::sub_720A40(v29, *(unsigned __int8 *)(this + 128));
+307358:         CSendPacketBase::sub_720A40(v29, *(unsigned __int8 *)(this + 132));
+307359:         CSendPacketBase::sub_720A40(v29, *(unsigned __int8 *)(this + 136));
+307360:         CSendPacketBase::sub_720A40(v29, *(unsigned __int8 *)(this + 140));
+307361:         CSendPacketBase::sub_720A40(v29, *(unsigned __int8 *)(this + 144));
+307362:         CSendPacketBase::sub_720A80(v29, *(_DWORD *)(this + 148));
+307363:         CSendPacket::sub_5FDCA3(v29);
+
+== 156 sites L231260-231280 ==
+231260:       CSendPacket::possible_ctor_or_dtor_3(v10, 156);
+231262:       CSendPacketBase::sub_720A60(v10, v6);
+231263:       CSendPacketBase::sub_720A60(v10, 8);
+231264:       CSendPacketBase::sub_720A60(v10, v7);
+231265:       CSendPacket::sub_5FDCA3(v10);
+
+== 156 site2 L316324-316365 ==
+316324:       CSendPacket::possible_ctor_or_dtor_3(v12, 156);
+316326:       CSendPacketBase::sub_720A60(v12, a2);
+316327:       CSendPacketBase::sub_720A60(v12, 0);
+316328:       CSendPacketBase::sub_720A60(v12, v11);
+316329:       CSendPacket::sub_5FDCA3(v12);
+316339:       for ( i = 0; i < (*(_DWORD *)(this + 20) - *(_DWORD *)(this + 16)) >> 2; ++i )
+316349:             CSendPacket::possible_ctor_or_dtor_3(v12, 156);
+316351:             CSendPacketBase::sub_720A60(v12, v14);
+316352:             CSendPacketBase::sub_720A60(v12, 1);
+316353:             CSendPacketBase::sub_720A60(v12, v9);
+316354:             CSendPacket::sub_5FDCA3(v12);
+
+== 157 site2 L238857-238880 ==
+238857:         CSendPacket::possible_ctor_or_dtor_3(v14, 157);
+238859:         CSendPacketBase::sub_720A60(v14, 1);
+238861:         CSendPacketBase::sub_720A60(v14, v12);
+238862:         CSendPacketBase::sub_720A60(v14, v26);
+238863:         CSendPacketBase::sub_720A60(v14, v11[4]);
+238864:         for ( i = (_DWORD *)v11[2]; i != v11; i = sub_67D650(i) )
+238866:           CSendPacketBase::sub_720A60(v14, *((unsigned __int16 *)i + 8));
+238867:           CSendPacketBase::sub_720A60(v14, *((unsigned __int16 *)i + 10));
+238869:         CSendPacket::sub_5FDCA3(v14);
+238878:     while ( v26 < 8 );
+
+== 120 sites L311150-311280 ==
+311150:   sub_5FDBE8(this + 132, 120);
+311241:   sub_5FDBE8(this + 132, 120);
+311262:   sub_5FDBE8(this + 132, 120);
+311280:   sub_5FDBE8(this + 132, 120);
+
+== 110/108/135 writes L242356-242430 ==
+242356:       sub_5FDBE8(v5, 110);
+242384:       sub_5FDBE8(v5, 108);
+242415:       sub_5FDBE8(v5, 135);

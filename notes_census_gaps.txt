@@ -176,11 +176,10 @@ C. OPEN QUESTIONS
                                         all absorbed)
     D. room/prepare/slot 75-104 ..... 0  (closed round BZ-cont: 81
                                         absorbed; the rest registered)
-    E. mid 105-200 .................. 50  (106-118, 120-124, 126-151,
-                                        154-159 — in-match CGameMsgCache/
-                                        position traffic our flows never
-                                        trigger; 105 absorbed round BZ-cont,
-                                        106 = dead code)
+    E. mid 105-200 .................. 0   (CLOSED by round BZ-cont
+                                        batches E/F: 107-159 absorbed,
+                                        106 registered as dead-builder;
+                                        105 was already absorbed)
     F. late 201-400 .................. 0   (CLOSED by round BZ-cont:
                                         batch D absorbed the final
                                         258/272-286/300-303/312/313;
@@ -258,7 +257,7 @@ L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
 Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
 (16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
-(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317 + batch B 21 + batch C 12 + batch D 21) → 171 registered; the other15 re-id
+(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317 + batch B 21 + batch C 12 + batch D 21 + batch E 49 + batch F 7) → 227 registered = the full census; the other15 re-id
 ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
 273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
 no flow of ours builds their content.

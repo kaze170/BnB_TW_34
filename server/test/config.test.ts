@@ -20,6 +20,7 @@ const KNOB_KEYS = [
   "NAME",
   "SEND_ID67",
   "SERVER_LIST",
+  "PREPARE_CLEAR",
   "POST_LOGIN",
   "POST_LOBBY",
   "ROOM_JOIN",
@@ -69,7 +70,7 @@ function withEnv(overrides: Record<string, string>, fn: () => void): void {
 }
 
 describe("config validation (round X)", () => {
-  test("defaults: the full 31-knob object with no env set", () => {
+  test("defaults: the full 32-knob object with no env set", () => {
     withEnv({}, () => {
       expect(loadConfig()).toEqual({
         host: "0.0.0.0",
@@ -84,6 +85,7 @@ describe("config validation (round X)", () => {
         postLobby: "none",
         roomJoin: "none",
         roomCreate: "none",
+        prepareClear: "none",
         roomList: "none",
         roomName: "Room",
         roomLeave: "none",
@@ -115,6 +117,7 @@ describe("config validation (round X)", () => {
     ["POST_LOBBY", "id73x", "POST_LOBBY must be none|id73"],
     ["ROOM_JOIN", "maybe", "ROOM_JOIN must be none|success|fail"],
     ["ROOM_CREATE", "maybe", "ROOM_CREATE must be none|success|fail"],
+    ["PREPARE_CLEAR", "280x", "PREPARE_CLEAR must be none|280"],
     ["ROOM_LIST", "double", "ROOM_LIST must be none|single|multi"],
     ["ROOM_LEAVE", "id77", "ROOM_LEAVE must be none|id156"],
     ["ROOM_QUICKJOIN", "maybe", "ROOM_QUICKJOIN must be none|success|fail"],
@@ -179,8 +182,8 @@ describe("config validation (round X)", () => {
     });
   });
 
-  test("KNOB_KEYS stays 1:1 with the README knob table (31)", () => {
-    expect(KNOB_KEYS).toHaveLength(31);
+  test("KNOB_KEYS stays 1:1 with the README knob table (32)", () => {
+    expect(KNOB_KEYS).toHaveLength(32);
     const rows = readFileSync(new URL("../README.md", import.meta.url), "utf8")
       .split("\n")
       .filter((l: string) => l.startsWith("| `"));

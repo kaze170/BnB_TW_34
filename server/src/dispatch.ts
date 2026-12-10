@@ -29,6 +29,7 @@ import type {
   LobbyRosterMode,
   LobbyStateMode,
   PostLobbyPush,
+  PrepareClearMode,
   Profile73Mode,
   RosterGroup3Mode,
   RoomCreateMode,
@@ -1659,6 +1660,336 @@ export function registerLobbyHandlers(
   // 258/280/281/282 = [empty] — flush-only builders (sub_62F011, no
   //   writes) at L474697/L474667/L464840/L474727.
   registerAbsorb(dispatcher, 258, undefined, () => "(empty)", true, "lateFlush258");
+  // ── Batch E: the profile/menu E-group (49 ids — census 106-159
+  // minus dead 106; multi-region so ungated). Shapes from the ctor/
+  // re-id sites; VT writers resolved via +32=u8/+36=u16/+40=u32/
+  // +48=str/+96-100=finalize. ─────────────────────────────────────────
+  // 107 = [u16] + raw tail — CGameMsgCache re-id L242189 (the +36 call
+  //   carries an ambiguous extra arg → absorb the rest as bytes).
+  registerAbsorb(dispatcher, 107, undefined, (r) => {
+    const f0 = r.u16(), f1 = r.u8(), f2 = r.u32(), f3 = r.u8(), f4 = r.u8(), f5 = r.u8();
+    const flag = r.u8();
+    let extra = "";
+    if ((flag & 0x20) !== 0) {
+      const g = [r.u8(), r.u8(), r.u8(), r.u16()];
+      extra = ` extra=[${g.join(", ")}]`;
+    }
+    return `u16=${f0} u8=${f1} u32=${f2} u8=${f3} u8=${f4} u8=${f5} flag=0x${flag.toString(16)}${extra}`;
+  }, true, "msgCache107");
+  // 108 = [u8, u16, u8, u8, u8, u8, u16] — re-id L242384.
+  registerAbsorb(dispatcher, 108, undefined, (r) => {
+    const v = [r.u8(), r.u16(), r.u8(), r.u8(), r.u8(), r.u8(), r.u16()];
+    return `fields=[${v.join(", ")}]`;
+  }, true, "msgRow108");
+  // 109 = [u16, u8, u8, u16] ×3 (L75382/L80401/L86376).
+  registerAbsorb(dispatcher, 109, undefined, (r) => {
+    const v = [r.u16(), r.u8(), r.u8(), r.u16()];
+    return `fields=[${v.join(", ")}]`;
+  }, true, "selRow109");
+  // 110 = [u8 ×6] — re-id L242356.
+  registerAbsorb(dispatcher, 110, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "msgSix110");
+  // 111 = [u8×5, u32, u32, u32, str] — re-id L242258.
+  registerAbsorb(dispatcher, 111, undefined, (r) => {
+    const k = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8()];
+    const a = r.u32(), b = r.u32(), c = r.u32(), d = r.str();
+    return `u8s=[${k.join(", ")}] u32s=[${a}, ${b}, ${c}] str="${d}"`;
+  }, true, "msgRich111");
+  // 112 = [u8×3] — re-id L242299.
+  registerAbsorb(dispatcher, 112, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "msgThree112");
+  // 113 = [u8, u16, u16] ×3 (L76507/L77267/L78048 — kind-style first byte).
+  registerAbsorb(dispatcher, 113, undefined, (r) => {
+    const a = r.u8(), b = r.u16(), c = r.u16();
+    return `u8=${a} u16a=${b} u16b=${c}`;
+  }, true, "prepRow113");
+  // 114 = [u16, u16, u16 count, count×(u8,u8)] — L292151.
+  registerAbsorb(dispatcher, 114, undefined, (r) => {
+    const a = r.u16(), b = r.u16(), n = r.u16();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`(${r.u8()}, ${r.u8()})`);
+    return `u16a=${a} u16b=${b} count=${n} items=[${items.join(", ")}]`;
+  }, true, "prepList114");
+  // 115 = [u16, u16] ×3 (L301857/L302854/L304085).
+  registerAbsorb(dispatcher, 115, undefined, (r) => {
+    const a = r.u16(), b = r.u16();
+    return `u16a=${a} u16b=${b}`;
+  }, true, "prepPair115");
+  // 116 = [u16, u16] — L300890.
+  registerAbsorb(dispatcher, 116, undefined, (r) => {
+    const a = r.u16(), b = r.u16();
+    return `u16a=${a} u16b=${b}`;
+  }, true, "prepIdx116");
+  // 117 = [u16, u16, str] ×3 (L94351/L304396/L304537 — middle u16 const 0).
+  registerAbsorb(dispatcher, 117, undefined, (r) => {
+    const a = r.u16(), b = r.u16(), c = r.str();
+    return `u16a=${a} u16b=${b} str="${c}"`;
+  }, true, "prepName117");
+  // 118 = [u16, u8×5] ×3 (L246549/L246571/L246592 — byte2 const 1).
+  registerAbsorb(dispatcher, 118, undefined, (r) => {
+    const a = r.u16();
+    const v = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u16=${a} u8s=[${v.join(", ")}]`;
+  }, true, "prepTag118");
+  // 120 = union by first u16 — four re-id blocks L311150/L311241/
+  //   L311262/L311280: kind1/4 → [u16,u32,u16,u16]; kind2 → [u16,u16];
+  //   kind3 → [u16,u16,u32,u16,u16].
+  registerAbsorb(dispatcher, 120, undefined, (r) => {
+    const kind = r.u16();
+    if (kind === 2) return `kind=2 u16=${r.u16()}`;
+    const a = r.u16();
+    if (kind === 3) {
+      const b = r.u32(), c = r.u16(), d = r.u16();
+      return `kind=3 u16=${a} u32=${b} u16a=${c} u16b=${d}`;
+    }
+    const b = r.u32(), c = r.u16(), d = r.u16();
+    return `kind=${kind} u16=${a} u32=${b} u16a=${c} u16b=${d}`;
+  }, true, "menuKind120");
+  // 121 = [u8, u16, u16, u8, u16] — re-id L242327 (first byte const 0).
+  registerAbsorb(dispatcher, 121, undefined, (r) => {
+    const v = [r.u8(), r.u16(), r.u16(), r.u8(), r.u16()];
+    return `fields=[${v.join(", ")}]`;
+  }, true, "menuRow121");
+  // 122 = [u8×4] — L248880.
+  registerAbsorb(dispatcher, 122, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "selFour122");
+  // 123 = [u8, str] — L80308.
+  registerAbsorb(dispatcher, 123, undefined, (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str="${b}"`;
+  }, true, "selNote123");
+  // 124 = [u8×3] — L80533.
+  registerAbsorb(dispatcher, 124, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "selThree124");
+  // 126 = [u8×4] — L250235.
+  registerAbsorb(dispatcher, 126, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "menuFour126");
+  // 127 = [u8] — L292059.
+  registerAbsorb(dispatcher, 127, undefined, (r) => `u8=${r.u8()}`, true, "menuOne127");
+  // 128 = [u8] — L246483.
+  registerAbsorb(dispatcher, 128, undefined, (r) => `u8=${r.u8()}`, true, "prepOne128");
+  // 129 = [u8×3] ×3 (L78492/L78505/L81303).
+  registerAbsorb(dispatcher, 129, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "selTrio129");
+  // 130 = [u8] — L250351 (const 1).
+  registerAbsorb(dispatcher, 130, undefined, (r) => `u8=${r.u8()}`, true, "menuSet130");
+  // 131 = [u8] — L250309 (const 1).
+  registerAbsorb(dispatcher, 131, undefined, (r) => `u8=${r.u8()}`, true, "menuSet131");
+  // 132 = [u16, u16, u8 count, count×(u8,u8,u8)] — L255182.
+  registerAbsorb(dispatcher, 132, undefined, (r) => {
+    const a = r.u16(), b = r.u16(), n = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`(${r.u8()}, ${r.u8()}, ${r.u8()})`);
+    return `u16a=${a} u16b=${b} count=${n} items=[${items.join(", ")}]`;
+  }, true, "grid132");
+  // 133 = [u8 count, u16, u16, u8, u16, count×(u8,u8)] — L252501.
+  registerAbsorb(dispatcher, 133, undefined, (r) => {
+    const n = r.u8();
+    const a = r.u16(), b = r.u16(), c = r.u8(), d = r.u16();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`(${r.u8()}, ${r.u8()})`);
+    return `count=${n} u16a=${a} u16b=${b} u8=${c} u16c=${d} items=[${items.join(", ")}]`;
+  }, true, "grid133");
+  // 134 = [u8 count, u32, u32, count×(u8,u8)] — L290121 (the loop bound
+  //   aliases the count byte).
+  registerAbsorb(dispatcher, 134, undefined, (r) => {
+    const n = r.u8();
+    const a = r.u32(), b = r.u32();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`(${r.u8()}, ${r.u8()})`);
+    return `count=${n} u32a=${a} u32b=${b} items=[${items.join(", ")}]`;
+  }, true, "grid134");
+  // 135 = [u8×6, u16] — re-id L242415 (first byte kind-style).
+  registerAbsorb(dispatcher, 135, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u16()];
+    return `fields=[${v.join(", ")}]`;
+  }, true, "msgRow135");
+  // 136 = [u32×5] — L247534 (epoch-ms timestamps).
+  registerAbsorb(dispatcher, 136, undefined, (r) => {
+    const v = [r.u32(), r.u32(), r.u32(), r.u32(), r.u32()];
+    return `u32s=[${v.join(", ")}]`;
+  }, true, "timeFive136");
+  // 137 = [u16] — L446669.
+  registerAbsorb(dispatcher, 137, undefined, (r) => `u16=${r.u16()}`, true, "uiOne137");
+  // 138 = [u16, u32] — L448168.
+  registerAbsorb(dispatcher, 138, undefined, (r) => {
+    const a = r.u16(), b = r.u32();
+    return `u16=${a} u32=${b}`;
+  }, true, "uiPair138");
+  // 139 = [u8, u8 count, count×(u8,u8)] — L244629.
+  registerAbsorb(dispatcher, 139, undefined, (r) => {
+    const a = r.u8(), n = r.u8();
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(`(${r.u8()}, ${r.u8()})`);
+    return `u8=${a} count=${n} items=[${items.join(", ")}]`;
+  }, true, "grid139");
+  // 140 = [u8, u8 n1, n1×(u8,u8), u8 n2, n2×(u8,u8,u8)] — L272997.
+  registerAbsorb(dispatcher, 140, undefined, (r) => {
+    const a = r.u8(), n1 = r.u8();
+    const p1: string[] = [];
+    for (let i = 0; i < n1; i++) p1.push(`(${r.u8()}, ${r.u8()})`);
+    const n2 = r.u8();
+    const p2: string[] = [];
+    for (let i = 0; i < n2; i++) p2.push(`(${r.u8()}, ${r.u8()}, ${r.u8()})`);
+    return `u8=${a} n1=${n1} pairs1=[${p1.join(", ")}] n2=${n2} pairs2=[${p2.join(", ")}]`;
+  }, true, "grid140");
+  // 141 = [u8] — L273339 (const 0).
+  registerAbsorb(dispatcher, 141, undefined, (r) => `u8=${r.u8()}`, true, "gridFlag141");
+  // 142 = [u8×3] — L460235.
+  registerAbsorb(dispatcher, 142, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "uiTrio142");
+  // 143 = [u8×4] — re-id L242038.
+  registerAbsorb(dispatcher, 143, undefined, (r) => {
+    const v = [r.u8(), r.u8(), r.u8(), r.u8()];
+    return `u8s=[${v.join(", ")}]`;
+  }, true, "msgFour143");
+  // 144 = [str, u8, u8] — L461831.
+  registerAbsorb(dispatcher, 144, undefined, (r) => {
+    const a = r.str(), b = r.u8(), c = r.u8();
+    return `str="${a}" u8a=${b} u8b=${c}`;
+  }, true, "uiNamed144");
+  // 145 = [u8] ×3 (L279837/L283918/L291959).
+  registerAbsorb(dispatcher, 145, undefined, (r) => `u8=${r.u8()}`, true, "prepSel145");
+  // 146 = [u8] — L246388 (const 1).
+  registerAbsorb(dispatcher, 146, undefined, (r) => `u8=${r.u8()}`, true, "prepOne146");
+  // 147 = union — kind3 → [u8, u8]; kind6 → [u8, str]
+  //   (L285423/L285464/L286582).
+  registerAbsorb(dispatcher, 147, undefined, (r) => {
+    const kind = r.u8();
+    if (kind === 6) return `kind=6 str="${r.str()}"`;
+    return `kind=${kind} u8=${r.u8()}`;
+  }, true, "prepKind147");
+  // 148 = [u8, u32, u8] — L450250.
+  registerAbsorb(dispatcher, 148, undefined, (r) => {
+    const a = r.u8(), b = r.u32(), c = r.u8();
+    return `u8=${a} u32=${b} u8b=${c}`;
+  }, true, "uiTime148");
+  // 149 = [u8, u32, u8, u32] — L58007/L58054 (shared LABEL_10/12 tail;
+  //   constants0 and -1).
+  registerAbsorb(dispatcher, 149, undefined, (r) => {
+    const a = r.u8(), b = r.u32(), c = r.u8(), d = r.u32();
+    return `u8=${a} u32a=${b} u8b=${c} u32b=${d}`;
+  }, true, "selState149");
+  // 150 = [u8] — L450260 (sibling of 148's block).
+  registerAbsorb(dispatcher, 150, undefined, (r) => `u8=${r.u8()}`, true, "uiFlag150");
+  // 151 = [empty] — L219071 (ctor → send, no writes).
+  registerAbsorb(dispatcher, 151, undefined, () => "(empty)", true, "uiEmpty151");
+  // 154 = [u16×4] — re-id ×3 (L77100/L86386/L86615; second u16 const 0).
+  registerAbsorb(dispatcher, 154, undefined, (r) => {
+    const v = [r.u16(), r.u16(), r.u16(), r.u16()];
+    return `u16s=[${v.join(", ")}]`;
+  }, true, "selFour154");
+  // 155 = [u16, u8×8, u32] — L307348 (byte3 const 9).
+  registerAbsorb(dispatcher, 155, undefined, (r) => {
+    const a = r.u16();
+    const v = [r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()];
+    const b = r.u32();
+    return `u16=${a} u8s=[${v.join(", ")}] u32=${b}`;
+  }, true, "prepWide155");
+  // 156 = [u16×3] ×3 (L231260/L316324/L316349 — middle u16 = kind 8/0/1).
+  registerAbsorb(dispatcher, 156, undefined, (r) => {
+    const v = [r.u16(), r.u16(), r.u16()];
+    return `u16s=[${v.join(", ")}]`;
+  }, true, "prepKind156");
+  // 157 = union by first u16 — kind0 → [u16×3] (L236878); else →
+  //   [u16×4, greedy (u16,u16) pairs] (L238857 linked-list loop).
+  registerAbsorb(dispatcher, 157, undefined, (r) => {
+    const k = r.u16();
+    if (k === 0) return `kind=0 u16s=[${k}, ${r.u16()}, ${r.u16()}]`;
+    const a = r.u16(), b = r.u16(), c = r.u16();
+    const pairs: string[] = [];
+    while (r.remaining >= 4) pairs.push(`(${r.u16()}, ${r.u16()})`);
+    return `kind=${k} u16s=[${a}, ${b}, ${c}] pairs=[${pairs.join(", ")}]`;
+  }, false, "prepList157");
+  // 158 = [empty] — L219097 (sibling of 151).
+  registerAbsorb(dispatcher, 158, undefined, () => "(empty)", true, "uiEmpty158");
+  // 159 = [u8, u16, u16] — L316272.
+  registerAbsorb(dispatcher, 159, undefined, (r) => {
+    const a = r.u8(), b = r.u16(), c = r.u16();
+    return `u8=${a} u16a=${b} u16b=${c}`;
+  }, true, "prepIdx159");
+  // ── Batch F: the final A-group + dead-106 close (census 227/227). ──
+  // 0 = [u32 ×N] (N ∈ 4..7) — the id0 keepalive/config packet (L488104;
+  //   the FIRST id0 is consumed by connection.ts's login check, later
+  //   keepalives land here) → ungated (any stage).
+  registerAbsorb(dispatcher, 0, undefined, (r) => {
+    const v: number[] = [];
+    while (r.remaining >= 4) v.push(r.u32());
+    if (r.remaining !== 0) throw new PayloadError(`id0 tail: ${r.remaining} byte(s) left`);
+    return `u32s=[${v.join(", ")}]`;
+  }, true, "keepalive0");
+  // 3 = [str] or [str, u8] — L158981 (str + byte) vs L160121 (str only)
+  //   → lenient byte; login-dialog region → [1].
+  registerAbsorb(dispatcher, 3, [1], (r) => {
+    const a = r.str();
+    const b = r.remaining > 0 ? r.u8() : undefined;
+    return `str="${a}"${b !== undefined ? ` u8=${b}` : ""}`;
+  }, false, "loginNote3");
+  // 4 = dual-shape: variant A [u8 2, str, str] (L159101, kind-constant 2)
+  //   vs variant B [str×5, u8] (L160251, dialog-choice path) — no wire
+  //   discriminator, so absorb A and fail-safe B to malformed (documented
+  //   residual in the inventory) → [1].
+  registerAbsorb(dispatcher, 4, [1], (r) => {
+    const start = r.cursor;
+    // Variant A (L159101): [u8 kind=2, str, str] — exact consumption.
+    try {
+      if (r.u8() === 2) {
+        const a = r.str(), b = r.str();
+        if (r.remaining === 0) return `kind=2 str1="${a}" str2="${b}"`;
+      }
+    } catch (e) {
+      if (!(e instanceof PayloadError)) throw e;
+    }
+    // Variant B (L160251): [str×5, u8] — exact consumption.
+    r.seek(start);
+    try {
+      const s5 = [r.str(), r.str(), r.str(), r.str(), r.str()];
+      const n = r.u8();
+      if (r.remaining === 0) {
+        return `variantB strs=[${s5.map((x) => `"${x}"`).join(", ")}] u8=${n}`;
+      }
+    } catch (e) {
+      if (!(e instanceof PayloadError)) throw e;
+    }
+    r.seek(start);
+    throw new PayloadError("id4: neither [u8 2,str,str] nor [str×5,u8] matches");
+  }, true, "loginPair4");
+  // 5 = [u8, u32, u16] — L172184 (login-dialog region) → [1].
+  registerAbsorb(dispatcher, 5, [1], (r) => {
+    const a = r.u8(), b = r.u32(), c = r.u16();
+    return `u8=${a} u32=${b} u16=${c}`;
+  }, true, "loginCfg5");
+  // 6 = [u8, str] — L205663 (lobby slot-vector region) → [11].
+  registerAbsorb(dispatcher, 6, [11], (r) => {
+    const a = r.u8(), b = r.str();
+    return `u8=${a} str="${b}"`;
+  }, true, "lobbyAsk6");
+  // 10 = [str] or [empty] — L410828 (str) vs L415069 (no writes) →
+  //   lenient str; e-card dialog region → ungated.
+  registerAbsorb(dispatcher, 10, undefined, (r) =>
+    r.remaining > 0 ? `str="${r.str()}"` : "(empty)", false, "ecardNote10");
+  // 106 = [empty] — L166569 (dead builder — registered for census
+  //   completeness; the handler never fires on a reachable path) → [1].
+  registerAbsorb(dispatcher, 106, [1], () => "(empty)", true, "deadEmpty106");
+  // (264/299/304 are already logOnly-registered as lobbyFlag264/299/304
+  //  — the client's empty acks mirror the server's login-reply pushes.)
+
+
+
   registerAbsorb(dispatcher, 280, undefined, () => "(empty)", true, "lateFlush280");
   registerAbsorb(dispatcher, 281, undefined, () => "(empty)", true, "lateFlush281");
   registerAbsorb(dispatcher, 282, undefined, () => "(empty)", true, "lateFlush282");
@@ -2164,7 +2495,10 @@ function registerAbsorb(
   }, stages);
 }
 
-export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
+export function registerSlotStageHandlers(
+  dispatcher: Dispatcher,
+  opts: { prepareClear: PrepareClearMode },
+): void {
   // --- parallel family (stages 12/16/18): two shapes per id, the prepare
   // variant appends a u32 (dword_9192AC+136, a global id) ---
   registerAbsorb(dispatcher, 85, [12, 16, 18], (r) => {
@@ -2293,6 +2627,13 @@ export function registerSlotStageHandlers(dispatcher: Dispatcher): void {
           throw new PayloadError(`trailing ${reader.remaining} byte(s)`);
         }
         conn.log.info(`${conn.ip} C→S 83 prepareCmd83: strA="${a}" strB="${b}"${extra}`);
+        if (opts.prepareClear === "280") {
+          // Evidenced pending-clear analog (sub_4F8A00: code 0 → this+2555
+          // := 0 + VT+412 idle). Whether the TW server answers is
+          // capture-open → shipped behind the knob only.
+          conn.sendPacket(280, (w) => w.u8(0));
+          conn.log.info(`${conn.ip} PREPARE_CLEAR=280 pushed S→C 280 [u8 0] (sendSeed=${conn.sendSeed})`);
+        }
       } catch (e) {
         if (e instanceof PayloadError) {
           conn.log.warn(`${conn.ip} C→S 83 prepareCmd83: malformed (${e.message})`);
