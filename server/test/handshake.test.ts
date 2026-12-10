@@ -69,6 +69,8 @@ interface Harness {
   running: RunningServer;
   /** Room registry seam — tests pre-seed rooms without id85 traffic. */
   rooms: RoomRegistry;
+  /** Live-connection seam — lets a test inspect/force tracker state (e.g. stage gates). */
+  peers: Set<Connection>;
   stop(): void;
 }
 
@@ -125,6 +127,7 @@ function startHarness(overrides: Partial<ServerConfig> = {}, log: Logger = nullL
     store,
     running,
     rooms,
+    peers,
     stop() {
       running.close();
       store.close();
@@ -620,6 +623,29 @@ describe("ROOM_JOIN room flow (PROTOCOL.md §13.8/§13.9)", () => {
         ),
       ).toBe(true);
       expect(client.isConnected()).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("slotStage101: exchange create → stage 17 → [17] absorb parses", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await enterLobby({ roomCreate: "success" }, log);
+    try {
+      client.sendPacket(314);
+      client.sendPacket(75, (w) => {
+        w.u8(0); // exchange flag == 0 → stage 17
+        w.str("ExA");
+        w.u8(0);
+      });
+      const pb = await client.nextPacket();
+      expect(pb.id).toBe(82); // S→C 82 create success (exchange)
+      await Bun.sleep(50);
+      expect(lines.some((l) => l.includes("client stage 11 → 17 (S→C 82 create success (exchange))"))).toBe(true);
+      client.sendPacket(101, (w) => w.str("hello"));
+      await Bun.sleep(60);
+      expect(lines.some((l) => l.includes('C→S 101 slotStage101: text="hello"'))).toBe(true);
     } finally {
       client.close();
       harness.stop();
@@ -5316,6 +5342,83 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
       });
       await Bun.sleep(80);
       expect(lines.some((l) => l.includes("keyDlg33: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("stage-13 seam: the [13] game family parses positive at gate stage", async () => {
+    // The server never reaches stage 13 — the enter-game push (S→C 368/115,
+    // all-ready → sub_62F96A(13)) is characterized in PROTOCOL §13.21 but not
+    // shipped (ready-byte values capture-blocked). Force the tracker stage via
+    // the peers seam to exercise the absorb parses of the [13]-gated family.
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // No id314: the lobby-entry stage change would race the seam (314 sets
+      // stage 11 and would overwrite the forced stage on arrival). The gate only
+      // checks the tracked stage, so force 13 directly from login's stage 1.
+      const conn = [...harness.peers][0];
+      if (!conn) throw new Error("peers seam: no live connection");
+      conn.setClientStage(13, "test seam: gate [13] parse coverage");
+      client.sendPacket(288);
+      client.sendPacket(289, (w) => w.u32(7));
+      client.sendPacket(307, (w) => {
+        w.u8(2);
+        w.str("hi");
+        w.str("yo");
+      });
+      client.sendPacket(308, (w) => {
+        w.u8(1);
+        w.u8(2);
+      });
+      client.sendPacket(309, (w) => w.u8(3));
+      client.sendPacket(310, (w) => w.u32(4));
+      client.sendPacket(311);
+      client.sendPacket(315, (w) => {
+        w.u8(9);
+        w.u32(1);
+        w.u32(2);
+        w.u32(3);
+        w.u32(4);
+      });
+      client.sendPacket(316);
+      client.sendPacket(317, (w) => w.u8(5));
+      client.sendPacket(318, (w) => {
+        w.u32(6);
+        w.u8(7);
+      });
+      await Bun.sleep(120);
+      expect(lines.some((l) => l.includes("C→S 288 gameFlag288: (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 289 gameCmd289: u32=7"))).toBe(true);
+      expect(lines.some((l) => l.includes('C→S 307 gameMsg307: u8=2 str1="hi" str2="yo"'))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 308 gamePair308: u8a=1 u8b=2"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 309 gameCode309: u8=3"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 310 gameId310: u32=4"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 311 gamePing311: (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 315 ctrlView315: u8=9 u32s=[1, 2, 3, 4]"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 316 ctrlFlush316: (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 317 ctrlMsg317: u8=5"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 318 gameRow318: u32=6 u8=7"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
+  test("lobbyFlag logOnly acks parse (264/299/304)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      client.sendPacket(314);
+      client.sendPacket(264);
+      client.sendPacket(299);
+      client.sendPacket(304);
+      await Bun.sleep(60);
+      expect(lines.some((l) => l.includes("C→S 264 lobbyFlag264 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 299 lobbyFlag299 (empty)"))).toBe(true);
+      expect(lines.some((l) => l.includes("C→S 304 lobbyFlag304 (empty)"))).toBe(true);
     } finally {
       client.close();
       harness.stop();

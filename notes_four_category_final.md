@@ -4,7 +4,8 @@ Standing ask: 「仔細再三交叉確認來盤點總共有哪些缺失和有疑
 並竭盡所能將它們全部仔細做完」. This report is the triple-cross-verified state AFTER
 batches E+F closed the C→S census (suites then **227/0/5924**; wave 2 adds the id4/id107 resolutions +
 `PREPARE_CLEAR` → 230/0/5979; wave 3 adds the sweep-v3 ids 2/31/33 →
-**231 pass / 0 fail / 5998 expects**, 32 knobs, tsc 0).
+231/0/5998; round 四類再盤點 #2 adds the stage-seam [13]/[17]/logOnly coverage
+tests → **234 pass / 0 fail / 6055 expects**, 32 knobs, tsc 0).
 Wipe #4 (fresh clone) destroyed the unpushed `9009068`/`bfff358` commits;
 the working tree was recovered via `git fetch` + `git reset --mixed
 FETCH_HEAD` and re-committed — origin now carries the full state. Every item below was re-checked against the working
@@ -109,3 +110,18 @@ No new hardcodes were introduced by batches E+F (absorbs are parse+log only).
 Reproduce: `cd server && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/bun test`
 → 227 pass / 0 fail / 5924 expects. Bijection check: census ids == registered ids
 (`registerAbsorb` + `register` + `logOnly`) == 227.
+
+Round 四類再盤點 #2 — two audit angles closed
+==============================================
+- **Test-coverage angle (B)**: registered(230) − `sendPacket(id)` in the suite
+  left 13 ids never sent: [101, 264, 288, 299, 304, 307, 308, 309, 310, 311,
+  315, 317, 318] (101=[17]; 288/307-311/315/317/318=[13]; 264/299/304=logOnly).
+  The [13] block was unreachable because the server never reaches stage 13.
+- **S→C chain angle (A)**: `CPrepareStage::sub_5053AF` (L228897) fully decoded
+  (PROTOCOL §13.21): 94–111/112–121/126/168/187/231/261/280/365–368 — and the
+  two enter-game paths **115 (`sub_5015A8`) / 368 (`sub_501DF4`)** both end in
+  the ONLY `sub_62F96A(…, 13)` call sites (L226279/L226618): all 8 slots ready
+  → stage 13. Shipping that push is capture-blocked (the 3B-flags ready
+  combination driving vt+408 + trigger timing), so the gap was closed honestly
+  via a documented `harness.peers` stage seam + targeted tests → **send-coverage
+  230/230**, suite **234/0/6055**.

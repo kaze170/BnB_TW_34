@@ -411,7 +411,7 @@ Everything else is raw id + field sequence (no named enums in the binary; ids li
 6. **Crypto helpers**: XOR cipher, CRC8, chunk mask, string/stream/buffer/keyed-string primitives (§4–5). S-box: extract 4096+4096 bytes from `CA.exe` at `0x4CE480`/`0x4CF480` (or rows 0–15 + their inverses).
 7. **Persistence** (SQLite): accounts, characters, rooms, inventory — game-logic layer above this protocol; not covered here.
 
-**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 231 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated; round BZ-cont adds 16 quest/profile/dialog/chat absorbs → 50 of 77 gated, 27 ungated, + instance-name 22, chat-pair 20, shop upload 37 + shopFlag 321 → 54 of 81 gated, 27 ungated; + chat C-group 70 (gated) / 72 / 74 (ungated) → 55 of 84 gated, 29 ungated; + shop-stage 81 (ungated) → 55 of 85 gated, 30 ungated; + single-sites 105/364/291/392/394 (all ungated) → 55 of 90 gated, 35 ungated; + shop/market batch 298/320/324/327-333 (all ungated) → 55 of 100 gated, 45 ungated; + batch A — in-match 288-318 ([13], incl. the census-missed re-id 317) and CStage-base 287/306/357-363 (ungated) → 66 of 117 gated, 51 ungated; + batch B — social/guild 335-356 (all ungated) → 66 of 138 gated, 72 ungated; + batch C — square-cache 369/370/372 ([20]) + stragglers 325/326/371/377/383-387 (ungated) → 69 of 150 gated, 81 ungated; + batch D — final F stragglers 258/272-286/300-303/312/313 (lobby [11] subset + ungated) → 75 of 171 gated, 96 ungated; F group now 0; + batch E — profile/menu 107-159 (49 ids, all ungated) → 75 of 220 gated, 145 ungated; + batch F — A-group 0/3/4/5/6/10 + dead-106 ([1]/[11]/ungated) → **86 of 230 gated, 144 ungated — the full 230-id census is now 230 registered / 0 unhandled** (264/299/304 were already logOnly-registered as lobbyFlag*)**; + wave 2 — `PREPARE_CLEAR` knob (S→C 280 pending-clear after prepareCmd83), id4 dual-variant parse (both wire shapes), id107 strict shape (VT-loop +0x20 flag tail); + wave 3 — census sweep v3 caught the ctor_2/ctor_3 3-arg `(v, id, 2u)` degree form (the `u` suffix defeats `\d+\)` regexes): ids 2/31/33 absorbed ([1] each — session upload with config-bit hypotheses, dead session-list builder, CEKeyDlg confirm) (out-of-stage requests are logged and dropped by `Dispatcher.handle`):
+**Status**: items 1–4, 6, 7 and the server half of 5 are implemented in [`server/`](server/README.md) — TypeScript 7.1 (`typescript@7.1.1-rc`), Bun 1.4.5 (`bun:sqlite`), with byte-exact codec tests plus a full TCP handshake integration test (`server/test/`, 234 tests). Item 5 is **stage-scoped**: the server tracks the client's inferred stage from evidence (`Connection.clientStage`: C→S 389 / lobby entry → 11, room success push → 12, C→S 77 + S→C 156 → 11, C→S 12 → 10; id13's 11-vs-20 destination is not guessed — it is chosen client-side by the `sub_621489/621497` config predicates (init.xml keys, same mechanism as bit5 §7.4, round BX), which a server cannot observe) and C→S handlers carry explicit stage scopes where the sender's owning stage is evidenced — **rounds X/Y/Z record the complete split: 28 of 52 gated, 24 ungated; round BY adds 9 stage-[20] square-family absorbs → 37 of 61 gated, 24 ungated; round BZ-cont adds 16 quest/profile/dialog/chat absorbs → 50 of 77 gated, 27 ungated, + instance-name 22, chat-pair 20, shop upload 37 + shopFlag 321 → 54 of 81 gated, 27 ungated; + chat C-group 70 (gated) / 72 / 74 (ungated) → 55 of 84 gated, 29 ungated; + shop-stage 81 (ungated) → 55 of 85 gated, 30 ungated; + single-sites 105/364/291/392/394 (all ungated) → 55 of 90 gated, 35 ungated; + shop/market batch 298/320/324/327-333 (all ungated) → 55 of 100 gated, 45 ungated; + batch A — in-match 288-318 ([13], incl. the census-missed re-id 317) and CStage-base 287/306/357-363 (ungated) → 66 of 117 gated, 51 ungated; + batch B — social/guild 335-356 (all ungated) → 66 of 138 gated, 72 ungated; + batch C — square-cache 369/370/372 ([20]) + stragglers 325/326/371/377/383-387 (ungated) → 69 of 150 gated, 81 ungated; + batch D — final F stragglers 258/272-286/300-303/312/313 (lobby [11] subset + ungated) → 75 of 171 gated, 96 ungated; F group now 0; + batch E — profile/menu 107-159 (49 ids, all ungated) → 75 of 220 gated, 145 ungated; + batch F — A-group 0/3/4/5/6/10 + dead-106 ([1]/[11]/ungated) → **86 of 230 gated, 144 ungated — the full 230-id census is now 230 registered / 0 unhandled** (264/299/304 were already logOnly-registered as lobbyFlag*)**; + wave 2 — `PREPARE_CLEAR` knob (S→C 280 pending-clear after prepareCmd83), id4 dual-variant parse (both wire shapes), id107 strict shape (VT-loop +0x20 flag tail); + wave 3 — census sweep v3 caught the ctor_2/ctor_3 3-arg `(v, id, 2u)` degree form (the `u` suffix defeats `\d+\)` regexes): ids 2/31/33 absorbed ([1] each — session upload with config-bit hypotheses, dead session-list builder, CEKeyDlg confirm) (out-of-stage requests are logged and dropped by `Dispatcher.handle`): + round 四類再盤點 #2 — prepare-stage S→C chain fully decoded (§13.21: 94–111/112–121/126/168/187/231/261/280/365–368; both enter-game paths 115/368 end in the only `sub_62F96A(…, 13)` sites) + coverage: the 13 never-sent ids now positive-tested via the documented `harness.peers` stage seam ([13] family), exchange-create stage 17 (101) and the logOnly lobbyFlag acks (264/299/304) → send-coverage 230/230, 234 tests.
 
 | scope | ids | evidence |
 |---|---|---|
@@ -1509,3 +1509,75 @@ server's policies stay capture-blocked.
   membership delta), and whether it answers a rename 94 with any echo.
   Note S→C 15 (§13 table) is a *different* kick — server→client
   disconnect, not a member removal.
+
+### 13.21 Round 四類再盤點 #2 — prepare-stage S→C chain (`sub_5053AF`) + enter-game stage 13
+
+**The dispatch**: `CPrepareStage::sub_5053AF` (L228897, PyClassInformer = CPrepareStage
+virtual) = the prepare stage's incoming S→C router. It reads the id as u16 via
+`sub_722920` (L228920) into `v4` — **`v4` IS the raw id** (an earlier description of
+this chain as "v4 = id−280" named only the first arm `v20 = v4−280`); every arm is a
+cumulative subtraction, so an id = base + Σ offsets after the enclosing `== 0` tests.
+Full table (this round's decode — handlers characterized only where noted):
+
+| id | arm (after enclosing `== 0` tests) | handler |
+|---|---|---|
+| 94 | `v5==0` | `sub_501DBA` |
+| 105 | `v6==0` | vtable[98] |
+| 107 | `v7==0` | `sub_4FBE7D` |
+| 108 | `v8==0` | vtable[94] |
+| 109 | `v9==0` | vtable[99] |
+| 110 | (`v9==1` — no arm) | falls through → `CSessionStage::sub_4D9538` default |
+| 111 | `v9==2` | `sub_4FA2E6` |
+| 112 | direct | `sub_502AE6` |
+| 113 | `v10==0` | `sub_504DBE` |
+| 114 | `v11==0` | `sub_50151A` |
+| **115** | `v12==0` | **`sub_5015A8` — enter-game path A** |
+| 116 | `v13==0` | `sub_4FCE8B` |
+| 117 | `v14==0` | `sub_4F9BD3` |
+| 118 | `v14==1` | `sub_502D04` |
+| 119 | direct | `sub_4FD63F` |
+| 120 | `v15==0` | `sub_4FD893` |
+| 121 | `v16==0` | `sub_4FD94B` |
+| 126 | `v17==0` | `sub_4FDA0B` |
+| 168 | `v18==0` | `sub_4F9807` |
+| 187 | `v19==0` | `sub_4FE475` |
+| 231 | `v19==44` | `sub_4FBA15` |
+| 261 | direct | `sub_4F898F` |
+| 280 | `v20==0` | `sub_4F8A00` (pending-clear — the `PREPARE_CLEAR` knob, §13.9) |
+| 365 | `v21==0` | `sub_4F99C4` |
+| 366 | `v22==0` | `sub_4F99A6` (item drop — §13.17 "never trigger" list) |
+| 367 | `v23==0` | `sub_4F99D6` |
+| **368** | `v23==1` (⇒ `v4=368`, not 367) | **`sub_501DF4` — enter-game path B** |
+
+(94–111 arm chain: `v5=id−94; v6=v5−11; v7=v6−2; v8=v7−1; v9=v8−1; if(v9==2)…`.)
+
+**The enter-game request (stage 13)** — both twins end identically: after applying the
+payload's per-slot state, an 8-slot readiness loop (`(*(vt+408))(this, k)` over the
+just-applied slot states) — any slot not ready → `sub_62F96A(mgr, *(this+39724))`
+(re-request the STORED stage, i.e. stay); all ready → `sub_4C34FF(dword_8D1818, 21,
+1, 0)` + **`sub_62F96A(dword_8D1AC0, 13)`** (L226279 for 115, L226618 for 368) = the
+**stage-13 (game) request — the only two `sub_62F96A(…, 13)` sites in the binary**
+(this answers why the server's tracker never reaches 13: our flows have no enter-game
+push). Payload difference between the twins: the trailer state entries — **115 reads
+`count × [u8×5, u32]`** (L226244-53), **368 reads `count × [u8×3, u32]`**
+(L226590-97). Shared body (both): the config(56)-gated 10-slot structure
+(`u8 ≠0 → [3B]` / `==0 → [u32 sessionId, UserSimpleInfo (sub_4C42FB), 3B, u8]` +
+config(13) `str,u32` tail + `CSlotAccessoryPacket` block) + the trailer
+`u32, u16, str, u32, u8, u8, u8(count)` with the name-prefix + session-id match
+check (mismatch → `InvalidMapReturnToLobby` box). The 3B flags feed
+`sub_4DA3F1(this, i, flags1&0x3F, flags2&0x1F, …)` — the same packed session-flags
+record as §13.20.
+
+**Shipping an enter-game push is capture-blocked** (the ready combination inside the
+3B flags that drives `vt+408`, plus the real trigger timing — server policy, absent
+from the client binary); the reference server therefore never requests stage 13 and
+the `[13]` family has no production path. **This round closes the coverage gap
+honestly instead**: a documented **peers seam** (`harness.peers` →
+`conn.setClientStage(13, "test seam")` — the same seam family as the `rooms`
+pre-seed) lets the suite exercise the parses of all **13 previously-never-sent
+registered ids**: the `[13]` family 288/307/308/309/310/311/315/317/318 (positive;
+316/289 were already sent — negative in batch A, positive here) + 101 (positive at
+`[17]` via exchange create → stage 17) + the logOnly lobbyFlag 264/299/304 —
+bringing send-coverage of the 230-id census to **230/230** (217 direct before this
+round). The seam changes no wire behavior; the gate itself stays proven by batch A's
+negative asserts (`expected 13`).
