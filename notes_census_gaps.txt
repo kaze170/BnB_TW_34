@@ -2,13 +2,14 @@ Task N — census-vs-dispatcher gap triage + absorbs 305 / C→S83 (round N)
 =========================================================================
 Method: parse notes_c2s_census.txt (183 C→S ids, 337 build sites) minus the
 dispatcher's registered ids (register/registerAbsorb/logOnly) → 146 unhandled
-(round-N figure; against today's 227-id census + 171 registered it is
-56 — round BY added the9 square-family absorbs 366/373/374/375/376/
+(round-N figure; against today's 230-id census + 230 registered it is
+0 — the census is fully absorbed (wave 3 added the ctor 3-arg sweep's
+2/31/33) — round BY added the9 square-family absorbs 366/373/374/375/376/
 378/379/380/382, all stage [20]; round BY-cont closed a census blind spot:
 the re-id senders sub_5FDBDA / sub_5FDBE8 (both thin wrappers over
 CSendPacketBase::sub_721200 = set-id) are invisible to the ctor sweep, so
 +20 re-id-only ids and +9 backfill sites were added → 226 ids / 414
-sites (round BZ-cont +1 id: re-id 317 backfilled → 227 / 415)
+sites (round BZ-cont +1 id: re-id 317 backfilled → 227 / 415; wave 3 +3: ctor 3-arg sweep ids 2/31/33 → 230 / 418)
 sites; round BZ-cont then absorbed the16 reachable ids — 43/44 quest,
 65/68/293/295/296 MyPage, 29/32/34/35/36/45 login dialogs, 16/39/47
 chat/permission (PROTOCOL.md §13.18), + instance-name 22 [u8,str]
@@ -257,7 +258,7 @@ L245906/L245917 (mgr-loop flush), 156 += L318047, 345 += L386766,
 347 += L386738/L387472.
 Registered-status at the sweep: none. Round BZ-cont absorbed 5 of the20
 (16/39/47 chat-permission, 295/296 profile) plus11 ctor-census ids
-(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317 + batch B 21 + batch C 12 + batch D 21 + batch E 49 + batch F 7) → 227 registered = the full census; the other15 re-id
+(43/44/65/68/293/29/32/34/35/36/45 + 22 + 20 + 37/321 + 70/72/74 + 81 + 105/364/291/392/394 + 298/320/324/327-333 + batch A 17 incl. re-id 317 + batch B 21 + batch C 12 + batch D 21 + batch E 49 + batch F 7 + wave 3 sweep-v3 3) → 230 registered = the full census; the other15 re-id
 ids (107/108/110-112/120/121/135/143 = in-match CGameMsgCache/position,
 273/298/312 = shop, 369/370/372 = square message cache) stay unhandled —
 no flow of ours builds their content.

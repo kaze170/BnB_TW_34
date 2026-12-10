@@ -1985,6 +1985,72 @@ export function registerLobbyHandlers(
   // 106 = [empty] — L166569 (dead builder — registered for census
   //   completeness; the handler never fires on a reachable path) → [1].
   registerAbsorb(dispatcher, 106, [1], () => "(empty)", true, "deadEmpty106");
+  // 2/31/33 — census sweep v3 (round BZ-cont wave 3): the ctor_2/ctor_3
+  // 3-arg `(v, id, 2u)` degree form was never swept (the `u` suffix
+  // defeats \d+\) regexes) — three literal-id sites surfaced.
+  // 31 = [u8 count, count×(strX 0x11223344, strX 0x44332211)] —
+  //   sub_661531 (L541476) is DEAD (defined, never called) → [1].
+  registerAbsorb(dispatcher, 31, [1], (r) => {
+    const n = r.u8();
+    const parts: string[] = [];
+    for (let i = 0; i < n; i++) parts.push(`"${r.strX(0x11223344)}"/"${r.strX(0x44332211)}"`);
+    return `entries=[${parts.join(", ")}]`;
+  }, true, "sessionList31");
+  // 33 = [u8 count, u8 nonce, count×(strX, strX, str, u8)] — CLoginStageChina
+  //   CEKeyDlg confirm response (sub_5CCB9B L408246; keys = the same
+  //   session name/id pair, the str is the list node or "000000") → [1].
+  registerAbsorb(dispatcher, 33, [1], (r) => {
+    const n = r.u8(), nonce = r.u8();
+    const parts: string[] = [];
+    for (let i = 0; i < n; i++) {
+      parts.push(`"${r.strX(0x11223344)}"/"${r.strX(0x44332211)}"/"${r.str()}"u8=${r.u8()}`);
+    }
+    return `count=${n} nonce=${nonce} entries=[${parts.join(", ")}]`;
+  }, true, "keyDlg33");
+  // 2 = session upload (sub_661B90 L541788) — config-bit-branched entries
+  //   (client-side sub_655057 bits 2/4) + fixed tail [raw16, u32, u32]:
+  //   H1 bit2: count×[u32 len, len×raw]; H2 bit0+bit4: count×[strX,strX,str,u8];
+  //   H3 bit0: count×[strX,strX] — exact-consumption hypotheses via seek → [1].
+  registerAbsorb(dispatcher, 2, [1], (r) => {
+    const start = r.cursor;
+    try {
+      const n = r.u8();
+      const parts: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const len = r.u32();
+        r.buf(len);
+        parts.push(`bin(${len})`);
+      }
+      r.buf(16); r.u32(); r.u32();
+      if (r.remaining === 0) return `bit2 entries=[${parts.join(", ")}]`;
+    } catch (e) {
+      if (!(e instanceof PayloadError)) throw e;
+    }
+    r.seek(start);
+    try {
+      const n = r.u8();
+      const parts: string[] = [];
+      for (let i = 0; i < n; i++) {
+        parts.push(`"${r.strX(0x11223344)}"/"${r.strX(0x44332211)}"/"${r.str()}"u8=${r.u8()}`);
+      }
+      r.buf(16); r.u32(); r.u32();
+      if (r.remaining === 0) return `bit4 entries=[${parts.join(", ")}]`;
+    } catch (e) {
+      if (!(e instanceof PayloadError)) throw e;
+    }
+    r.seek(start);
+    try {
+      const n = r.u8();
+      const parts: string[] = [];
+      for (let i = 0; i < n; i++) parts.push(`"${r.strX(0x11223344)}"/"${r.strX(0x44332211)}"`);
+      r.buf(16); r.u32(); r.u32();
+      if (r.remaining === 0) return `entries=[${parts.join(", ")}]`;
+    } catch (e) {
+      if (!(e instanceof PayloadError)) throw e;
+    }
+    r.seek(start);
+    throw new PayloadError("id2: no hypothesis (bit2/bit4/bit0) matches");
+  }, true, "sessionUpload2");
   // (264/299/304 are already logOnly-registered as lobbyFlag264/299/304
   //  — the client's empty acks mirror the server's login-reply pushes.)
 

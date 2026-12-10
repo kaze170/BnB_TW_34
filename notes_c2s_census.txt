@@ -225,3 +225,6 @@
 391 1  431392
 392 1  445721
 394 2  110250 122677
+2 1  541788  [u8 count, count×(bit2? [u32 len, raw] : [strX 0x11223344, strX 0x44332211] + bit4? [str, u8])), raw16, u32, u32] session upload (ctor_2 3-arg sweep v3; sub_661B90, session-list edit triggers)
+31 1  541476  [u8 count, count×(strX 0x11223344, strX 0x44332211)] session list (DEAD: sub_661531 never called; ctor_2 3-arg sweep v3)
+33 1  408246  [u8 count, u8 nonce, count×(strX 0x11223344, strX 0x44332211, str, u8)] CEKeyDlg confirm response (CLoginStageChina; ctor_1 3-arg sweep v3)

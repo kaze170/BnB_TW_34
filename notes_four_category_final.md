@@ -3,7 +3,8 @@
 Standing ask: 「仔細再三交叉確認來盤點總共有哪些缺失和有疑慮的部分和硬編碼和未實作的部分
 並竭盡所能將它們全部仔細做完」. This report is the triple-cross-verified state AFTER
 batches E+F closed the C→S census (suites then **227/0/5924**; wave 2 adds the id4/id107 resolutions +
-`PREPARE_CLEAR` → **230 pass / 0 fail / 5979 expects**, 32 knobs, tsc 0).
+`PREPARE_CLEAR` → 230/0/5979; wave 3 adds the sweep-v3 ids 2/31/33 →
+**231 pass / 0 fail / 5998 expects**, 32 knobs, tsc 0).
 Wipe #4 (fresh clone) destroyed the unpushed `9009068`/`bfff358` commits;
 the working tree was recovered via `git fetch` + `git reset --mixed
 FETCH_HEAD` and re-committed — origin now carries the full state. Every item below was re-checked against the working
@@ -16,7 +17,11 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
    `register(…)`, `logOnly(…)`, multi-line tolerant. Result:
    `census − registered = ∅`, `registered − census = ∅`.
 2. **Builder sweep** (all `possible_ctor_or_dtor_2/3` + `sub_5FDBE8/5FDBDA` call sites,
-   multiline-safe regex): built∖census = {1, 2, 186} — all three documented exclusions
+   multiline-safe regex): built∖census = {1, 186} — documented exclusions
+   (wave 3 re-opened this: the ctor_2/ctor_3 3-arg `(v, id, 2u)` degree
+   form was never swept — the `u` suffix defeats `\d+\)` — and surfaced
+   ids 2/31/33, now absorbed; the CSensorTrigger id2 site remains a false
+   positive but id2's real builder at L541788 is genuine)
    (below). An earlier sweep's {200, 232} entries were regex artifacts of a `[^,]+`
    pattern that spans newlines; the corrected sweep does not reproduce them.
 3. **Knob equality**: `config.test.ts` "full 32-knob object" (32 keys, +PREPARE_CLEAR wave 2) == README env
@@ -30,7 +35,7 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
 
 | # | Item | Evidence | Status |
 |---|------|----------|--------|
-| M1 | **C→S census absorption** | 227 census ids vs 227 registered | **CLOSED this round** — batch E absorbed 49 profile/menu ids (107–159, ungated; unions 120/147/157, count-shapes 114/132/133/134/139/140, lenient 107/157, VT re-id region via the +32/36/40/48/96–100 writer map); batch F absorbed 7 (0 keepalive `[u32×N]` N∈4..7 ungated, 3/4/5 login `[1]`, 6 `[11]`, 10 lenient, dead-106 for completeness). 264/299/304 were already registered as `logOnly lobbyFlag*` — the earlier "3 unhandled" was a counting artifact of a regex that missed `logOnly(`. |
+| M1 | **C→S census absorption** | 230 census ids vs 230 registered (wave 3 +2/31/33) | **CLOSED** — batch E absorbed 49 profile/menu ids (107–159, ungated; unions 120/147/157, count-shapes 114/132/133/134/139/140, lenient 107/157, VT re-id region via the +32/36/40/48/96–100 writer map); batch F absorbed 7 (0 keepalive `[u32×N]` N∈4..7 ungated, 3/4/5 login `[1]`, 6 `[11]`, 10 lenient, dead-106 for completeness). 264/299/304 were already registered as `logOnly lobbyFlag*` — the earlier "3 unhandled" was a counting artifact of a regex that missed `logOnly(`. |
 | M2 | **C→S ids outside the census** | builder sweep (method 2) | **NONE** — {1, 2} = `CSensorTrigger`/`moneypunct` object ctors (not packet builders), 186 = `CPacket<PTimebombServer, …, 186>` template-class vtable init (an **S→C** type — `CGameServerPacket` naming); 200/232 = regex artifacts. All documented in PROTOCOL batch-F note. |
 | M3 | **S→C push coverage** | PROTOCOL §11/§13 rows | **By design** — every characterized push ships behind a default-`none` knob (POST_LOGIN, POST_LOBBY, ROOM_JOIN/CREATE/LIST/LEAVE/QUICKJOIN/DETAIL/INVITE, LOBBY_ROSTER, ROSTER_GROUP3, CONFIG_30, PROFILE_73, LOBBY_STATE, CHANNEL_TABLE, SQUARE_ENTRY, SQUARE_AUTOJOIN_REPLY, SQUARE_JOIN, SEND_ID67, SERVER_LIST) with asserted-silent tests as the guard. The push *triggers* that remain capture-blocked are itemized in §13 rows (240's server-side event, 87/88/90 replies, S→C 7 channel directive, S→C 12 status fill, square objects/positions + 350/354 triggers, stage-code 120/121 368 branches). |
 | M4 | **Capture-needed micro-ids row** | PROTOCOL L458 | **CLOSED** — 2994 local-only (zero-send chain), 105/106/392/394 resolved, 65/70/74/81 registered; "no profile/social/shop single-sites remain open". |

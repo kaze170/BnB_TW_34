@@ -5247,6 +5247,81 @@ describe("round BZ-cont: quest/profile/dialog/chat absorbs (census re-id sweep)"
     }
   });
 
+  test("wave 3: census-sweep ids 2/31/33 (ctor 3-arg degree form)", async () => {
+    const { lines, log } = captureLog();
+    const { harness, client } = await login([0, 0, 0, 0], {}, log);
+    try {
+      // id31 (dead builder's true shape): [u8 n, n×(strX, strX)]
+      client.sendPacket(31, (w) => {
+        w.u8(1);
+        w.strX("alice", 0x11223344);
+        w.strX("id01", 0x44332211);
+      });
+      // id33: [u8 n, u8 nonce, n×(strX, strX, str, u8)]
+      client.sendPacket(33, (w) => {
+        w.u8(1);
+        w.u8(7);
+        w.strX("bob", 0x11223344);
+        w.strX("id02", 0x44332211);
+        w.str("000000");
+        w.u8(3);
+      });
+      // id2 H3 (bit0 default): [u8 n, n×(strX, strX), raw16, u32, u32]
+      client.sendPacket(2, (w) => {
+        w.u8(1);
+        w.strX("carol", 0x11223344);
+        w.strX("id03", 0x44332211);
+        w.raw(new Uint8Array(16));
+        w.u32(0);
+        w.u32(0x0a000001);
+      });
+      // id2 H1 (config bit2): [u8 n, n×(u32 len, raw), raw16, u32, u32]
+      client.sendPacket(2, (w) => {
+        w.u8(1);
+        w.u32(4);
+        w.raw(new Uint8Array([1, 2, 3, 4]));
+        w.raw(new Uint8Array(16));
+        w.u32(0);
+        w.u32(0x0a000002);
+      });
+      // id2 H2 (config bit4): [u8 n, n×(strX, strX, str, u8), raw16, u32, u32]
+      client.sendPacket(2, (w) => {
+        w.u8(1);
+        w.strX("dave", 0x11223344);
+        w.strX("id04", 0x44332211);
+        w.str("123456");
+        w.u8(9);
+        w.raw(new Uint8Array(16));
+        w.u32(0);
+        w.u32(0x0a000003);
+      });
+      await Bun.sleep(200);
+      expect(lines.some((l) => l.includes('sessionList31: entries=["alice"/"id01"]'))).toBe(true);
+      expect(
+        lines.some((l) =>
+          l.includes('keyDlg33: count=1 nonce=7 entries=["bob"/"id02"/"000000"u8=3]'),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes('sessionUpload2: entries=["carol"/"id03"]'))).toBe(true);
+      expect(lines.some((l) => l.includes("sessionUpload2: bit2 entries=[bin(4)]"))).toBe(true);
+      expect(
+        lines.some((l) =>
+          l.includes('sessionUpload2: bit4 entries=["dave"/"id04"/"123456"u8=9]'),
+        ),
+      ).toBe(true);
+      // malformed: id33 with a truncated tail
+      client.sendPacket(33, (w) => {
+        w.u8(2);
+        w.u8(7);
+      });
+      await Bun.sleep(80);
+      expect(lines.some((l) => l.includes("keyDlg33: malformed"))).toBe(true);
+    } finally {
+      client.close();
+      harness.stop();
+    }
+  });
+
   test("malformed tails warn: 43 with a trailing byte is rejected", async () => {
     const { lines, log } = captureLog();
     const { harness, client } = await login([0, 0, 0, 0], {}, log);
