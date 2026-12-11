@@ -170,6 +170,13 @@
  *   ADVERTISED_HOST     IP/hostname put into the server list when SERVER_LIST=self (default 127.0.0.1)
  *   DB_PATH             SQLite file                        (default data/bnb.sqlite)
  *   LOG_LEVEL           debug | info | warn | error        (default info)
+ *   UDP_LISTEN          none | auto                        (default none — PROTOCOL.md §3.4)
+ *                        none → no UDP socket (pre-UDP baseline)
+ *                        auto → bind tcpPort + 1 (the endpoint the client
+ *                               derives: L406547/L247396/L408757/L412398),
+ *                               verify datagram crc8, absorb+log the evidenced
+ *                               ids (0,1,2,3,4,5,7,8,9,10,11); no replies
+ *                               (server→client UDP never captured)
  */
 
 export type SendId67 = "auto" | boolean;
@@ -276,6 +283,8 @@ export type ChannelTableMode = "none" | "id79" | "id10";
 export type SquareEntryMode = "none" | "id100";
 export type SquareAutoJoinReplyMode = "none" | "375" | "376";
 export type SquareJoinMode = "none" | "push";
+/** UDP listener (round UDP盤點, PROTOCOL.md §3.4): none = no socket; auto = tcpPort+1. */
+export type UdpListenMode = "none" | "auto";
 
 export interface ServerConfig {
   host: string;
@@ -306,6 +315,7 @@ export interface ServerConfig {
   squareEntry: SquareEntryMode;
   squareAutoJoinReply: SquareAutoJoinReplyMode;
   squareJoin: SquareJoinMode;
+  udpListen: UdpListenMode;
   id0TimeoutMs: number;
   advertisedHost: string;
   dbPath: string;
@@ -413,6 +423,10 @@ export function loadConfig(): ServerConfig {
   if (prepareClear !== "none" && prepareClear !== "280") {
     throw new Error("PREPARE_CLEAR must be none|280");
   }
+  const udpListen = envStr("UDP_LISTEN", "none");
+  if (udpListen !== "none" && udpListen !== "auto") {
+    throw new Error("UDP_LISTEN must be none|auto");
+  }
   const id0TimeoutMs = envInt("ID0_TIMEOUT_MS", 10000);
   if (id0TimeoutMs < 0) throw new Error("ID0_TIMEOUT_MS must be >= 0");
   const logLevel = envStr("LOG_LEVEL", "info");
@@ -446,6 +460,7 @@ export function loadConfig(): ServerConfig {
     squareEntry: squareEntry as SquareEntryMode,
     squareAutoJoinReply: squareAutoJoinReply as SquareAutoJoinReplyMode,
     squareJoin: squareJoin as SquareJoinMode,
+    udpListen: udpListen as UdpListenMode,
     id0TimeoutMs,
     advertisedHost: envStr("ADVERTISED_HOST", "127.0.0.1"),
     dbPath: envStr("DB_PATH", "data/bnb.sqlite"),

@@ -55,6 +55,7 @@ function makeCfg(overrides: Partial<ServerConfig> = {}): ServerConfig {
     squareEntry: "none",
     squareAutoJoinReply: "none",
     squareJoin: "none",
+    udpListen: "none",
     id0TimeoutMs: 10000,
     advertisedHost: "127.0.0.1",
     dbPath: ":memory:",

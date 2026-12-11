@@ -97,6 +97,63 @@ The cipher/CRC `seed` is the *sender's current seed for that direction* (§4.1).
 
 ---
 
+### 3.4 UDP datagrams (MTUDP — round UDP盤點)
+
+A **separate transport** from TCP (`CSendPacketUDP : CSendPacketBase`, class ~L449605): the in-game state channel, never part of the 230-row C→S TCP census. All line refs below are `CA.exe.c`.
+
+**Datagram** — send `sub_71E510` (L708196), receive loops L498657 (`sub_632893`) and L558894/L558908 (`MTUDPPeer`):
+
+```
+[0]      flen = frameLen + 1
+[1..]    frame (frameLen bytes)
+[last]   crc8([flen || frame]) — receiver checks crc8(whole datagram incl.
+         this byte) == 0 (append trick; poly 0x07 init 0 — sub_6F2590(0,·),
+         table sub_6F24F0 L669982)
+```
+
+Multiple frames may share one datagram (both recv loops advance `off += flen+1`); the client's sender emits one frame per `sendto`. Payload ≤ 0xFE per frame (`sub_71F940` rejects > 0xFF after the flen step).
+
+**Frame (degree-0 packet)** — serializer `sub_721230` case `0u` (L710580) via `CPacketSocket::sub_7252F0` (L714052); size = payload + 4 (`sub_720A00` case 0, L709994):
+
+```
+[0..1]  stamp/unused (serializer never writes them — vtable data not dumped,
+        byte0 treated as the d2-analogy stamp, unparsed)
+[2..3]  BE16 len — frame total = len + 4
+[4..]   payload = [BE16 id][fields]  — id written by the ctor itself:
+        CSendPacketBase::possible_ctor_or_dtor_2 (L710530) ends in
+        sub_720A60(this, id) (u16 writer)
+```
+
+No xor, no frame-level crc (the datagram crc covers it). Fallback: the 3-byte-header variant `sub_721E00` case `0u` (L711180, `CPacketSocket::sub_7253C0` L714098 — `[0] stamp, [1..2] BE16 len, [3..] payload`, total = len + 3); which of the two `CPacketSocket` send paths `vt+52`/`sub_5FDD05` (the UDP manager `dword_8D8EA8`) takes is vtable-blocked (data not in the dump) → the server tries 4-byte first, then 3-byte, else logs hex.
+
+**Hello** — `sub_5CADEE` (L406537): a **raw `[BE16 5]`** 2-byte record (no packet-layer header), sent via `sub_71E510` directly to `(serverIP, tcpPort + 1)`.
+
+**Endpoint derivation (hardcoded)**: the server's UDP port = the TCP connection's port **+ 1** — `*(dword_8D2760 + 28) + 1` at **four** sites: L406547 (`sub_5CADEE`), L247396, L408757, L412398; the address = `*(dword_8D2760 + 24)` (the connected server IP). The client **accepts datagrams only from that source** (L408755/L412396 compare `*a3 == addr → return port+1`). Its own source port = `rand() % 799 + 9200` (9200–9998, bind loop `sub_71DE70` L707812).
+
+**Trigger**: on event `a2==1` (`sub_5CAF16` L406575) the manager registers `(serverIP, tcpPort+1)` (`sub_675F79`) and sends the hello immediately; the stage tick `CStage::sub_4DB353` (L194683) retries every 1 s up to 3 times when **config bit25** is set (`sub_6550AD(25)`) and the state machine is in state 2 — after 3 tries it stops, so **silence from the server is safe** (no reply format was ever captured → none is sent).
+
+**Receive path**: `recvfrom` → `sub_71F110` (L708778, chunk loop + crc) → `sub_71F7D0` → `sub_71F940` (reassembly `[u32BE len][record]` buffer, `sub_6F2630` write / `sub_6F2730` read) → record queue per `(srcIP, srcPort)` peer (`sub_71EF60` creates on first sight) → pump `sub_627187` (L488172) pulls via `sub_71E440` and feeds `sub_722830` (the standard inbound parser).
+
+**C→S id inventory** (11 ids — the earlier ctor-only sweep missed 0/1/3/5 because they are written via `sub_5FDC79(v, id)` (L449634, degree-0 serializer setter) or a raw `sub_6F2620`):
+
+| id | builder | shape (fields after the BE16 id) |
+|----|---------|-----------------------------------|
+| 0 | `sub_511ED3` L242117 | `[u8 key][raw4 packed][u8 seq]` (6B) |
+| 1 | `sub_511ED3` L242093 | `[u8 key][u8 slot][u8 flag][u8][u16][u16][u8×3]` (10B) |
+| 2 | `sub_512114` L242147 | `[u8 key][u8 slot|flags][u8][u16][u16]` (7B) |
+| 3 | `sub_511ED3` L242082 | `[u8 key][raw4 packed][raw16][u8][u8][u8 seq]` (24B) |
+| 4 | `sub_5FB97B` L447366 / `sub_5FC085` L447942 | `[u8 key][u16 objId]` + per-class vt+140 tail (variable); fired every ≥50 ms while `a1+136==0` |
+| 5 | `sub_5CADEE` L406546 | bare `[BE16 5]` hello (0 fields) |
+| 7 | `sub_51AFAE` L250675 | `[u8 n][n×[u8,u8]][u8 cols][u8 rows][rows×u16 row-mask]` |
+| 8 | `sub_51B146` L250772 | `[u8][u16][u8][u8]` (5B) |
+| 9 | L246801 | `[u8 n][n×[u8 i][u16 v]]` (items 126..249 via `sub_723FC0`/`sub_724010`) |
+| 10 | L250803 | greedy list: `[u8 1][u8][u8]` / `[u8 0]` … to end |
+| 11 | `sub_51B323` L250863 | `[u8 n][n×[u8 slot][u8 val]]` (8 slots, vals ≤7) |
+
+`key = *(dword_8D18A4 + 10476)` (a per-connection byte, XORed with the leader flag for ids 3/0). id0/1/2/3 are `CGameMsgCache` state sync (10-bit x/y grid packed into the raw4: `slot&0xF | state<<24 | 16*((x&0x3FF)|((y&0x3FF)<<10))`); the semantics beyond the shapes are stage-13 content — absorb+log only.
+
+**Server implementation** (`server/src/protocol/udp.ts`, `server/src/net/udpServer.ts`, knob `UDP_LISTEN=none|auto`): `auto` binds `tcpPort + 1`, verifies crc, splits frames, parses records (4-byte → 3-byte → hex error) and absorb+logs the 11 evidenced ids. **No replies ship** — S→C UDP was never captured (capture-open → never invent wire behaviour).
+
 ## 4. Crypto
 
 ### 4.1 Frame stamps & seeds

@@ -5,7 +5,9 @@ Standing ask: 「仔細再三交叉確認來盤點總共有哪些缺失和有疑
 batches E+F closed the C→S census (suites then **227/0/5924**; wave 2 adds the id4/id107 resolutions +
 `PREPARE_CLEAR` → 230/0/5979; wave 3 adds the sweep-v3 ids 2/31/33 →
 231/0/5998; round 四類再盤點 #2 adds the stage-seam [13]/[17]/logOnly coverage
-tests → **234 pass / 0 fail / 6055 expects**, 32 knobs, tsc 0).
+tests → **234 pass / 0 fail / 6055 expects**, 32 knobs, tsc 0); round UDP盤點
+adds the udp codec/listener suite + `UDP_LISTEN` → **250 pass / 0 fail / 6097
+expects**, 33 knobs, tsc 0).
 Wipe #4 (fresh clone) destroyed the unpushed `9009068`/`bfff358` commits;
 the working tree was recovered via `git fetch` + `git reset --mixed
 FETCH_HEAD` and re-committed — origin now carries the full state. Every item below was re-checked against the working
@@ -25,9 +27,9 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
    positive but id2's real builder at L541788 is genuine)
    (below). An earlier sweep's {200, 232} entries were regex artifacts of a `[^,]+`
    pattern that spans newlines; the corrected sweep does not reproduce them.
-3. **Knob equality**: `config.test.ts` "full 32-knob object" (32 keys, +PREPARE_CLEAR wave 2) == README env
-   table == hard-fail enum validation sites; `notes_hardcodes.txt` 4-class inventory
-   re-verified.
+3. **Knob equality**: `config.test.ts` "full 33-knob object" (33 keys, +PREPARE_CLEAR wave 2, +UDP_LISTEN
+   round UDP盤點) == README env table == hard-fail enum validation sites; `notes_hardcodes.txt` 4-class
+   inventory re-verified.
 4. **Suite**: 234/0/6055, tsc 0 (waves 2–3 + round #2 added 7 tests).
 
 ---
@@ -64,9 +66,10 @@ tree in this round; line numbers are from the current `CA.exe.c` / source files.
    `B = ((row+231)&0xFF)^142`; AES `K=0x63CAACE3`, `K0 = seed^0x53351D9C`; CRC32
    `0x04C11DB7`; stage-dispatcher VT `0x8089D4+184`; greeting frame = 14 B
    (boot-smoke verified).
-2. **32 knobs (operator-tunable)**: config.test's 32-key object == README table ==
+2. **33 knobs (operator-tunable)**: config.test's 33-key object == README table ==
    hard-fail validation (e.g. `ROOM_JOIN must be none|success|fail` → exit 1); all
    defaults asserted; `ID0_TIMEOUT_MS` default 10000 read in `connection.ts`.
+   (33rd = `UDP_LISTEN`, round UDP盤點.)
 3. **Behavioral analogs (asserted-silent baselines)**: postLogin/postLobby/roomJoin/
    roomCreate `none` → "logged but nothing is pushed" tests — these pin the no-push
    behavior; changing an absorb to always-push breaks them by design.
@@ -81,10 +84,51 @@ No new hardcodes were introduced by batches E+F (absorbs are parse+log only).
 |---|------|-----|--------|
 | U1 | **All S→C pushes** (the 20 knob-gated families in M3, incl. the new `PREPARE_CLEAR=none|280` → S→C 280 pending-clear after prepareCmd83, wave 2) | reference-server policy is a capture question; default `none` = absorb-only baseline | **by design** — knobs + silent tests shipped; flipping any knob is an operator decision, not a code gap. |
 | U2 | **Post-login game logic** (rooms/combat; PROTOCOL §12) | explicit standing scope decision | out of scope. |
-| U3 | **UDP transport** (`CSendPacketUDP` ids 2/4/7/8/9/10/11) | separate game transport, never in scope | out of scope. |
+| U3 | **UDP transport** (`CSendPacketUDP`) | once "separate game transport, never in scope" — re-scoped by the user for the UDP 盤點 round | **CLOSED (round UDP盤點)** — receive side fully implemented behind `UDP_LISTEN=none|auto` (default `none`): datagram crc8 + frame parse + the 11 evidenced ids absorbed/logged (0/1/2/3/4/5/7/8/9/10/11 — the old ctor-only sweep had missed 0/1/3/5); wire format + evidence in PROTOCOL.md §3.4. No replies (S→C UDP capture-open → never invented); client-side semantics stay stage-13 content (U2). Residual unknowns: frame bytes0..1 (stamp, vtable-blocked), the 4-vs-3-byte header path choice (both parsed), id4's vt+140 tail (raw), config bit25 (client-side, U6). |
 | U4 | **id4 variant B parse** (D1) | no wire discriminator without a capture | **CLOSED (wave 2, same fix as D1)** — both variants parse (speculative A + `seek` + B, exact consumption); no residual. (This row predated wave 2 and wrongly said "variant A parses" only — corrected round 四類再盤點 #3.) |
 | U5 | **S→C 7 channel directive, S→C 12 status fill, square objects/positions + 350/354 triggers, stage-code 120/121 368 branches** | capture-verified field values required (PROTOCOL L1124/L1132/L1259) | capture-blocked — characterized, unpushed, documented. |
 | U6 | **TW `init.xml` contents** (D4) | ships outside CA.exe | external evidence needed. |
+
+---
+
+## 五、UDP 專項盤點 (round UDP盤點 — user re-scoped U3)
+
+Four categories over the **whole** UDP surface (71 `CSendPacketUDP` sites + the MTUDP receive stack), all refs `CA.exe.c`. Wire format + full evidence: **PROTOCOL.md §3.4**.
+
+### 未知 (unknown)
+
+- **Frame bytes 0..1** — the degree-0 serializer (`sub_721230` case 0) never writes them; the writer is the `CPacketSocket` vtable callback whose data is not in the dump (same class of gap as the §13.22 vt+344). Treated as stamp/unused (d2 analogy), unparsed; the length invariant (`total = len + 4`) is what the parser enforces.
+- **Which `CPacketSocket` path the UDP manager takes** — `sub_7252F0` (4-byte header, size = payload+4 per `sub_720A00`) vs `sub_7253C0` (3-byte, `sub_721E00`) — vtable-blocked. Server tries 4-byte then 3-byte; a mismatch logs hex (visible, not silent).
+- **id4's tail** — `[u8 key][u16 objId]` is evidenced; the tail is the per-class `vt+140` state writer (variable). Absorbed as raw after the prefix.
+- **Any S→C UDP reply format** — never captured. The client's hello retry gives up after 3 attempts (1 s apart, config bit25 gate), so silence is evidenced-compatible → **no replies implemented** (capture-open → never invent).
+- **Whether the TW client enables config bit25** — client-side config (ships outside CA.exe, ties into U6/init.xml). The listener handles either case.
+
+### 疑慮 (doubts, adjudicated this round)
+
+- **The old inventory said ids "2/4/7/8/9/10/11"** — a ctor-form-only sweep: ids **0/1/3** go through `sub_5FDC79(v, id)` (the degree-0 setter, L449634) and **5** is a raw `sub_6F2620(v6, 5)` hello. Corrected: **11 ids** (§3.4 table). The TCP 230-row census was never wrong — UDP was always a separate namespace.
+- **Hello = `[BE16 5]`** — only 2 bytes are sent (the length expression in `sub_5CADEE` evaluates to 2); it cannot be a length-prefixed body. Parsed as a bare-id record.
+- **Datagram crc** — sender computes over `[flen||frame]` and appends; receiver re-checks over the whole buffer. Verified == 0 (append trick) — matches `sub_6F2590`'s `!= 0 → break` exactly.
+- **The client only accepts datagrams from `(serverIP, tcpPort+1)`** (L408755/L412396) — our listener binds exactly that port, so replies (if ever evidenced) would source-match by construction.
+
+### 硬編碼 (hardcoded, evidenced)
+
+- **Server UDP port = TCP port + 1** — four independent derivations (L406547, L247396, L408757, L412398). Not configurable on the client → the server must match.
+- **CRC-8 poly 0x07, init 0, no xorout** — table built by `sub_6F24F0` (L669982), same poly our `crypto/crc.ts` already ports.
+- **Datagram framing** `[u8 flen = frameLen+1][frame][crc8]`, payload ≤ 0xFE; multi-frame per datagram allowed.
+- **Degree0 frame** `[b0 b1][BE16 len][BE16 id + fields]`, no xor/crc at frame level; id is part of the payload (ctor `sub_720A60`).
+- **Client source port** `rand()%799 + 9200` (9200–9998, `sub_71DE70` L707812); destination = `(dword_8D2760+24, *(u16*)(dword_8D2760+28)+1)`.
+- **Hello cadence** — immediate on the `a2==1` event, then ≤3 retries at 1 s from the stage tick, gated by `sub_6550AD(25)`; state toggle at 5 s (`0x1388`).
+- **id4 cadence** ≥ 50 ms (`0x32`) while `a1+136 == 0`.
+
+### 缺失未實作 (was missing — implemented this round)
+
+- **A UDP listener in the reference server** → `server/src/net/udpServer.ts` (node:dgram), knob `UDP_LISTEN=none|auto` (default `none` = the pre-UDP baseline; 4-way knob edit: config.ts + config.test.ts + README row + KNOB_KEYS 32→33).
+- **Datagram/record parsing + crc** → `server/src/protocol/udp.ts` (encode/parse, 4→3-byte header fallback, hello special-case).
+- **Absorb + log for the 11 ids** with per-id shape validators + descriptions (strict size/structure checks; unknown ids log hex at debug; bad crc/malformed at warn).
+- **Tests** → `server/test/udp.test.ts` (15: codec round-trips, crc corruption, multi-frame, hello, both header variants, every id shape, knob gating, live listener round-trip).
+- **Docs** → PROTOCOL §3.4, README `UDP_LISTEN` row, this section.
+
+**Verification**: suite **250/0/6097** (was 234/0/6055 → +16 tests), tsc 0, config knob guard 33/33 1:1 with the README table.
 
 ---
 

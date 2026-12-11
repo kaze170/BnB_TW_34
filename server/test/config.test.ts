@@ -40,6 +40,7 @@ const KNOB_KEYS = [
   "SQUARE_ENTRY",
   "SQUARE_AUTOJOIN_REPLY",
   "SQUARE_JOIN",
+  "UDP_LISTEN",
   "ID0_TIMEOUT_MS",
   "ADVERTISED_HOST",
   "DB_PATH",
@@ -70,7 +71,7 @@ function withEnv(overrides: Record<string, string>, fn: () => void): void {
 }
 
 describe("config validation (round X)", () => {
-  test("defaults: the full 32-knob object with no env set", () => {
+  test("defaults: the full 33-knob object with no env set", () => {
     withEnv({}, () => {
       expect(loadConfig()).toEqual({
         host: "0.0.0.0",
@@ -101,6 +102,7 @@ describe("config validation (round X)", () => {
         squareEntry: "none",
         squareAutoJoinReply: "none",
         squareJoin: "none",
+        udpListen: "none",
         id0TimeoutMs: 10000,
         advertisedHost: "127.0.0.1",
         dbPath: "data/bnb.sqlite",
@@ -132,6 +134,7 @@ describe("config validation (round X)", () => {
     ["SQUARE_ENTRY", "id101", "SQUARE_ENTRY must be none|id100"],
     ["SQUARE_AUTOJOIN_REPLY", "always", "SQUARE_AUTOJOIN_REPLY must be none|375|376"],
     ["SQUARE_JOIN", "always", "SQUARE_JOIN must be none|push"],
+    ["UDP_LISTEN", "maybe", "UDP_LISTEN must be none|auto"],
     ["LOG_LEVEL", "verbose", "bad LOG_LEVEL"],
   ];
   for (const [key, bad, message] of ENUMS) {
@@ -160,6 +163,7 @@ describe("config validation (round X)", () => {
     withEnv({ SQUARE_AUTOJOIN_REPLY: "376" }, () => expect(loadConfig().squareAutoJoinReply).toBe("376"));
     withEnv({ SQUARE_AUTOJOIN_REPLY: "375" }, () => expect(loadConfig().squareAutoJoinReply).toBe("375"));
     withEnv({ SQUARE_JOIN: "push" }, () => expect(loadConfig().squareJoin).toBe("push"));
+    withEnv({ UDP_LISTEN: "auto" }, () => expect(loadConfig().udpListen).toBe("auto"));
     withEnv({ LOBBY_ROSTER: "push" }, () => expect(loadConfig().lobbyRoster).toBe("push"));
     withEnv({ ROSTER_GROUP3: "push" }, () => expect(loadConfig().rosterGroup3).toBe("push"));
     withEnv({ CONFIG_30: "on" }, () => expect(loadConfig().config30).toBe("on"));
@@ -182,8 +186,8 @@ describe("config validation (round X)", () => {
     });
   });
 
-  test("KNOB_KEYS stays 1:1 with the README knob table (32)", () => {
-    expect(KNOB_KEYS).toHaveLength(32);
+  test("KNOB_KEYS stays 1:1 with the README knob table (33)", () => {
+    expect(KNOB_KEYS).toHaveLength(33);
     const rows = readFileSync(new URL("../README.md", import.meta.url), "utf8")
       .split("\n")
       .filter((l: string) => l.startsWith("| `"));

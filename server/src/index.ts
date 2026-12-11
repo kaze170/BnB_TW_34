@@ -15,6 +15,7 @@ import {
   registerSlotStageHandlers,
 } from "./dispatch.ts";
 import { startServer } from "./net/server.ts";
+import { startUdpServer } from "./net/udpServer.ts";
 import { makeLogger } from "./log.ts";
 import { RoomRegistry } from "./rooms.ts";
 import type { Connection } from "./net/connection.ts";
@@ -85,12 +86,16 @@ const running = startServer(cfg, store, dispatcher, log, {
 log.info(
   `BnB TW server listening on ${cfg.host}:${running.port} (channel=${cfg.channel}, row=${cfg.row}, ` +
     `key=${cfg.key}, sendId67=${cfg.sendId67}, serverList=${cfg.serverList}, postLogin=${cfg.postLogin}, ` +
-    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, rosterGroup3=${cfg.rosterGroup3}, config30=${cfg.config30}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, squareJoin=${cfg.squareJoin}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
+    `postLobby=${cfg.postLobby}, roomJoin=${cfg.roomJoin}, roomCreate=${cfg.roomCreate}, roomList=${cfg.roomList}, roomLeave=${cfg.roomLeave}, roomQuickJoin=${cfg.roomQuickJoin}, roomDetail=${cfg.roomDetail}, lobbyRoster=${cfg.lobbyRoster}, rosterGroup3=${cfg.rosterGroup3}, config30=${cfg.config30}, profile73=${cfg.profile73}, lobbyState=${cfg.lobbyState}, roomInvite=${cfg.roomInvite}, channelTable=${cfg.channelTable}, squareEntry=${cfg.squareEntry}, squareJoin=${cfg.squareJoin}, udpListen=${cfg.udpListen}, id0TimeoutMs=${cfg.id0TimeoutMs}, db=${cfg.dbPath})`,
 );
+// UDP receive side (PROTOCOL.md §3.4): UDP_LISTEN=auto → bind tcpPort+1
+// (the endpoint the client derives), absorb+log only — no replies.
+const udp = await startUdpServer(cfg, log);
 if (dispatcher.size > 0) log.info(`registered game handlers: ${dispatcher.describe().join(", ")}`);
 
 function shutdown(): void {
   log.info("shutting down");
+  udp?.close();
   running.close();
   store.close();
   process.exit(0);
