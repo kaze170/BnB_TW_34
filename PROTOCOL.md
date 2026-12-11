@@ -1706,3 +1706,91 @@ angle): `CGameStage::sub_524A9A` (L258126, stage 13), `CExchangeStage::sub_5C80F
 (L404096), `CShopStageNew::sub_58BD9E` (L356803), `CLoginStage(China)
 ::sub_5D5D83/5D0E7A` (L415365/L411452), `CCreditStage::sub_4D8632` (L191936 —
 routes only S→C 7), plus the `CSessionStage::sub_4D9538` base (L192693).
+
+### 13.23 Round 四類再盤點 #4 — remaining stage routers + the receive funnel + response pairs
+
+All remaining unmapped routers from the §13.22 closing note are now decoded
+(structure + per-arm ids; reader orders only where a pairing or catalog entry
+needs them). Line refs `CA.exe.c`. The bare `id → handler` maps were already
+extracted in `notes_dispatch_tables.txt`; this adds the branch structure, the
+fall-through semantics, and the **C→S responses each router provokes**.
+
+#### The receive funnel (nothing is ever silently dropped)
+
+```
+stage router (stage special ids, most arms `return`)
+  └─ no-match / after-arm rewind `a2[7]=0`
+       → CSessionStage::sub_4D9538   (base: 7/20/103/104/135/136/190)
+            └─ no-match → CChatStage::sub_4D27EA  (§13.22: 195–249/>249/≤194)
+                 └─ no-match → CStage::sub_4E1393 (generic switch, notes map)
+                      └─ LABEL_152 global fan-out (each with cursor rewind):
+                         dword_8D2768+8 → sub_66CD65
+                         dword_8D89E8    → sub_59A573   (config30 object)
+                         dword_8D89EC    → sub_59407A
+                         dword_8D29F8    → sub_47816F
+                         config bit17 ∧ dword_8D8EB0 → sub_646DB8
+```
+
+`CStage::sub_4E1393`'s `default:` is `goto LABEL_152` — the fan-out runs for
+unmatched ids too (L200470, label at L200287).
+
+#### Router catalogs
+
+| Router | Line | S→C ids (specials before the funnel) | Notes |
+|--------|------|--------------------------------------|-------|
+| `CSessionStage::sub_4D9538` (base) | L192693 | **7** → `sub_4D9281` (then falls on), **20** → `sub_4D91B3`, **103** → `vt+364`, **104** → `vt+372`, **135** → `sub_4D921F`, **136** → `[u8]` → `sub_62A5B7(dword_8D1814, v)` store, **190** → `sub_4D9264` | **`sub_4D91B3` has no body in the dump** (called at L192709 + L404203 only) — unknown, recorded below |
+| `CGameStage::sub_524A9A` | L258126 | **>275**: 276/277/278/367/369; **184<·≤275**: 275/185/187/193/194/270; **160<·≤184**: 184 + switch {161,167,168,169,170,171,172,173,174,176,177,183}; **≤160**: 160/142/137/138/139/140/127(`[u8]`)/16(bare)/20/22/105/122 + switch {143,144,145,147,148,149,151,152,154,156,157,159} | LABEL_81 = `sub_5FD97C(dword_9195CC)` + `CSessionStage::sub_4D9538` (funnel entry). **47 handlers scanned: only `sub_5167AB` (185) builds a packet → C→S 146** |
+| `CExchangeStage::sub_5C80FF` | L404096 | **>116**: 117/118/128/129/130/131/132; **=116**; **104<·<116**: 105(`vt+388`)/107/108(`vt+376`); **≤104**: 104(`vt+372`), switch {7, 20, 33, 103(`vt+364`)} | no handler builds a packet (13 scanned); 20 → `sub_4D91B3` (same missing body) |
+| `CShopStageNew::sub_58BD9E` | L356803 | **≤214**: 214/100/104/118/199(+funnel)/200/202/205; **>214**: 215(`[u32]` → `sub_60529D(*(this+51752))`)/238/255/289/290/366/372 | **id200's arm itself builds C→S 277** `[u8 2, u8 (this+69484)]` (L356878, gate `dword_8D89E8==0 ∧ (bit17 off ∨ …)`); 199 + the 200-gate-else fall to LABEL_31 (funnel) |
+| `CLoginStage::sub_5D5D83` | L415365 | {4,5,6,11,12,57,59} | already §12.5 |
+| `CLoginStageChina::sub_5D0E7A` | L411452 | **>43**: 44/45/357/358/359; **=43**; **≤43**: 4/5/6/11/12/39 | tail: two conditional re-feeds — `*(this+39680)` → `sub_5CCEAC`, `dword_8D3384` → `sub_4B0339`. 5/6/11 mirror the §12.5 non-China semantics (ErrInCheckingId/ErrInRegisteringId boxes; `str+3×u16+u8` stream). **39** → stream→`str` → "Client_NoticeMsg" dialog. 44/45 = register-result dialogs (gate `dword_8D3394`). **357** builds **C→S 385**, **358** → **386**, **359** → **387** |
+| `CCreditStage::sub_4D8632` | L191936 | **7** → `sub_4D861A` = `PostQuitMessage(0)` (client quits) | else rewind → base funnel |
+| `CSquareStage::sub_5F0B15` | (map) | 41 handlers | **352** → `sub_5EC6B5` builds **C→S 76**; 367/368/380/382 builders as §13.17 |
+| `sub_5BE9D6` (config-30-gated layer) | L397050 | 13 handlers, entered only when `sub_6550AD(30)` (L368158) | **309** → `sub_5BC7C1` builds **C→S 348** |
+| generic `CStage::sub_4E1393` | L199889 | big switch (notes map L2) + LABEL_152 fan-out | **78** → `sub_4DB48D` builds **82 + 365** (§13.15); **263** → `sub_618615` builds **280**; **311** → `sub_4E0571` builds **357** `[u8 2, str, str]` (gate `sub_6214E5()`); **317** → `sub_4DBF28` builds **358** `[u32]`; **320** → `sub_4DC9E8` builds **359**; **381** → `sub_630792` builds **389** (§12.4) |
+
+#### Response-pair catalog (S→C trigger → the C→S the client answers)
+
+All C→S sides are already absorbed (census rows exist for every build site);
+these links tell the server **what to expect after a push**:
+
+| S→C | → C→S | built at | condition |
+|-----|-------|----------|-----------|
+| 78 | 82 `[empty]` + 365 `[empty]` | L194818/194823 | always / config25 (§13.15) |
+| 100 | 368 `[empty]` | (§13.16) | SQUARE_ENTRY flow |
+| 185 | 146 `[u8 1]` | L246388 | game `sub_5167AB` |
+| 199 | 272 | L352724 | shop `sub_586535` (def L352692) |
+| 200 | 306 + 277 `[u8 2, u8 slot]` | L354141 / L356878 | shop; 277 gated (bit17/dword_8D89E8) |
+| 263 | 280 | L474667 | `sub_618615` else-branch (param mismatch → reset+flush) |
+| 309 | 348 | L395401 | config30 layer |
+| 311 | 357 `[u8 2, str, str]` | L199228 | gate `sub_6214E5()` |
+| 317 | 358 `[u32]` | L195462 | always in handler |
+| 320 | 359 | L196248 | handler |
+| 350 | 380 | (§13.16) | square |
+| 352 | 76 `[u16, u32, (u8 1), str]` | L433690 | `sub_5EC6B5`: reads `[u16, u32]`, stores u32 via `sub_62A59C(dword_8D1814)` |
+| 354 | 382 | (§13.16) | square |
+| 357 | 385 | L410140+ | China login ecard |
+| 358 | 386 | L410196+ | China login ecard |
+| 359 | 387 | L411101+ | China login ecard |
+| 368 | 367 (§13.16) / 328 push | — | square arrival |
+| 381 | 389 `[u32]` | (§12.4) | lobby enter |
+
+#### New unknowns recorded this round
+
+- **`sub_4D91B3` (base id7/id20 handler) has no body in the dump** — two call
+  sites (L192709, L404203), no `(004D91B3)` function record anywhere in
+  `CA.exe.c`. The decompiler emitted calls to an undumped function; anything
+  beyond "the base/exchange router routes S→C 7/20 here" stays unknown
+  (capture-blocked class — do not invent).
+- Shop id205's handler `sub_58A45C` is 834 lines of UI with no packet builds
+  (characterized terminal).
+- The generic router's five LABEL_152 fan-out targets are config/object-gated
+  stores (no packets) — their internal readers were not expanded (no pairing
+  or census impact).
+
+**Verification (this round)**: builder sweep (7 ctor/rewriter forms) →
+built 232, built∖census = {1, 186} (documented exclusions), census∖built = ∅;
+census ↔ registered bijection 230 == 230 (both diffs ∅); send-coverage
+230/230; hardcode spot-checks (AES 0x63CAACE3/0x53351D9C, masks 0xA569/
+0x96CA5395, row derive `(B^142)−231`) present in `server/src/crypto/*` +
+`protocol/greeting.ts`; suite + tsc unchanged (docs-only round).

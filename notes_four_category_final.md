@@ -194,3 +194,47 @@ Round 四類再盤點 #3 — chat-chain decode + citation/doc-consistency audit
 - **Verification**: suite 234/0/6055 (unchanged — no code edits), tsc 0,
   census 230 == 230 registered (both diffs ∅), send-coverage 230/230, 32 knobs,
   HEAD pushed.
+
+## Round 四類再盤點 #4 — remaining routers, the receive funnel, response pairs
+
+**New angle**: the §13.22 closing note's enumerated unmapped routers
+(game/exchange/shop/login/credit stages + the `sub_4D9538` base) — decoded
+branch structure, per-arm id catalogs, and every C→S response a handler
+provokes. Full write-up in `PROTOCOL.md` §13.23; router tables appended to
+`notes_dispatch_tables.txt`.
+
+### 未知 (unknown)
+- **`sub_4D91B3` has no body anywhere in `CA.exe.c`** (calls at L192709 base
+  id20, L404203 exchange id20; no `(004D91B3)` record) — the decompiler
+  emitted calls to an undumped function. Beyond "ids 7/20 route here", its
+  behavior stays unknown (capture-blocked class — never invent).
+- The five LABEL_152 fan-out targets (`sub_66CD65`/`sub_59A573`/`sub_59407A`/
+  `sub_47816F`/`sub_646DB8`) are gated object stores — internals not expanded
+  (no pairing or census impact).
+
+### 疑慮 (doubts)
+- None new. The earlier "remaining routers" gap is CLOSED at structure level:
+  every stage router + base + chat + generic is now catalogued (§13.23), and
+  the funnel ends in a gated 5-way global fan-out — **no id is silently
+  dropped** (generic `default:` also fans out).
+
+### 硬編碼 (hardcoded)
+- No new constants. Spot-check re-verified: AES 0x63CAACE3/0x53351D9C and
+  masks 0xA569/0x96CA5395 present in `server/src/crypto/{xor,masks}.ts`;
+  greeting row derive `(B^142)−231` in `protocol/greeting.ts`; builder sweep
+  exclusions {1,186} unchanged.
+
+### 缺失未實作 (was missing — nothing to implement)
+- All 8 response pairs found this round (185→146, 199→272, 200→306+277,
+  263→280, 309→348, 311→357, 317→358, 320→359, 352→76, 357/358/359→385/386/
+  387) point at **already-absorbed** C→S ids (every build site is in the
+  census) — documentation gains only; zero server code changes.
+
+### Verification (this round)
+- Builder sweep (7 forms: ctor `_1/_2/_3` 2- and 3-arg, `sub_5FDC79`,
+  `sub_5FDBE8`, `sub_5FDBDA`): built 232, built∖census = {1,186} (the
+  documented exclusions), census∖built = ∅.
+- Census ↔ registered bijection: 230 == 230, both diffs ∅.
+- Send-coverage: 230/230 ∅.
+- Docs-only round: suite/tsc/knobs unchanged from the UDP round
+  (250/0/6097, tsc 0, knobs **33**).

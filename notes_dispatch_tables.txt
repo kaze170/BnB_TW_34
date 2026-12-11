@@ -272,3 +272,50 @@
   # Note: ids 116/117/118 ALSO appear in CExchangeStage's table with
   # different handlers (sub_5C3D77/sub_5C3072/sub_5C646C) -- same wire id,
   # stage-routed.
+
+######## CShopStageNew::sub_58BD9E @0x58bd9e  (round 四類再盤點 #4)
+  100 -> sub_584602
+  104 -> sub_5845A7
+  118 -> sub_58662A
+  199 -> sub_586535  (builds C→S 272; then funnel LABEL_31)
+  200 -> sub_587D68  (builds C→S 306; router arm also builds C→S 277 @L356878; gate-else → funnel)
+  202 -> sub_60F3F8
+  205 -> sub_58A45C  (+ sub_618D9F(dword_8D1934); 834L UI, no builds)
+  214 -> sub_58991E
+  215 -> sub_60529D(*(this+51752), u32 read)   [id215 = [u32] forward]
+  238 -> sub_58599C
+  255 -> sub_58739C
+  289 -> sub_589C86
+  290 -> sub_589F59
+  366 -> sub_584719
+  372 -> sub_618B11(dword_8D1934)
+  (no-match / 199 / 200-gate-else → LABEL_31: rewind + CStage::sub_4E1393)
+
+######## CLoginStageChina::sub_5D0E7A @0x5d0e7a  (round 四類再盤點 #4)
+  4  -> sub_5CFA34   (bit5 caveat §12.5/PROTOCOL L432)
+  5  -> sub_5CE20D   (ErrInCheckingId box family; gate dword_8D338C)
+  6  -> sub_5CE457   (ErrInRegisteringId; gate dword_8D338C)
+  11 -> sub_5CF0D6   (str + 3×u16 → sub_62790D; u8 mode → 2 strs)
+  12 -> sub_5CDCEE
+  39 -> sub_5CF04C   (stream → str → "Client_NoticeMsg" dialog)
+  43 -> sub_5CE66D   (u8 flag; ErrInCheckingId; gate dword_8D3394)
+  44 -> sub_5CE8B9   (register-result; gate dword_8D3394; builds nothing)
+  45 -> sub_5CEC84   (register-result; gate dword_8D3394)
+  357 -> sub_5CF2CD  (builds C→S 385)
+  358 -> sub_5CF44A  (builds C→S 386)
+  359 -> sub_5D0728  (builds C→S 387; 345L multi-branch)
+  tail: *(this+39680) → sub_5CCEAC (rewind); dword_8D3384 → sub_4B0339 (rewind)
+
+######## CCreditStage::sub_4D8632 @0x4d8632  (round 四類再盤點 #4)
+  7 -> sub_4D861A = PostQuitMessage(0)
+  (else → rewind + CStage::sub_4E1393)
+
+######## CSessionStage::sub_4D9538 (base) structure @0x4d9538  (round 四類再盤點 #4)
+  7   -> sub_4D9281 (NO BODY IN DUMP — unknown) → falls to chat router
+  20  -> sub_4D91B3 (NO BODY IN DUMP — unknown)
+  103 -> vt+364
+  104 -> vt+372
+  135 -> sub_4D921F
+  136 -> [u8] → sub_62A5B7(dword_8D1814, v)
+  190 -> sub_4D9264
+  else → rewind + CChatStage::sub_4D27EA
